@@ -245,6 +245,42 @@ public sealed class MftRawRecordParserTests
         Assert.Equal(new NtfsRecordSize(10_000_000, 65_536), parsed.DataSize);
     }
 
+    [Theory]
+    [InlineData(0x80000017u, true)] // IO_REPARSE_TAG_WOF
+    [InlineData(0xA000000Cu, false)] // a symbolic link
+    [InlineData(0x90001018u, false)] // a Windows container layer file
+    public void ParseMarksTheSizeOfWofCompressedFiles(uint tag, bool wofCompressed)
+    {
+        var parsed = new MftRawRecord();
+        MftRawRecordParser.Parse(WofLikeRecord(tag).Build(), parsed);
+
+        Assert.Equal(new NtfsRecordSize(1_048_576, 0, wofCompressed), parsed.DataSize);
+        Assert.False(parsed.AttributesIncomplete);
+    }
+
+    [Theory]
+    [InlineData(0x80000017u, true)]
+    [InlineData(0xA000000Cu, false)]
+    public void FileRecordParserMarksTheSizeOfWofCompressedFiles(uint tag, bool wofCompressed)
+    {
+        var record = WofLikeRecord(tag).Build(fixupsApplied: true);
+
+        Assert.Equal(NtfsDataSizeReadResult.Found, NtfsFileRecordParser.ReadDefaultDataSize(record, out var size));
+        Assert.Equal(new NtfsRecordSize(1_048_576, 0, wofCompressed), size);
+    }
+
+    /// <summary>
+    /// A file with a reparse point and an empty sparse unnamed stream, which is how a WOF-compressed file is
+    /// stored: its data is in the named stream WofCompressedData.
+    /// </summary>
+    private static MftRecordBuilder WofLikeRecord(uint tag)
+        => new MftRecordBuilder(30)
+            .StandardInformation(FileAttributes.Archive | FileAttributes.SparseFile | FileAttributes.ReparsePoint)
+            .FileName(ParentReference, "app.exe")
+            .NonResidentData(1_048_576, 1_048_576, onDiskSize: 0)
+            .NonResidentData(77_824, 77_824, streamName: "WofCompressedData")
+            .ReparsePoint(tag);
+
     [Fact]
     public void ParseIgnoresNamedStreamsAndLaterExtents()
     {

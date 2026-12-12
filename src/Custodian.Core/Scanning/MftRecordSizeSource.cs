@@ -24,7 +24,7 @@ internal sealed class MftRecordSizeSource
         if (record.Size is { } size)
         {
             FromRecords++;
-            return (size.LogicalSize, _options.CollectAllocatedSize ? size.AllocatedSize : size.LogicalSize);
+            return size.Report(fullPath, _options);
         }
 
         PathLookups++;

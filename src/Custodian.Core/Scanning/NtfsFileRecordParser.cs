@@ -31,6 +31,7 @@ internal static class NtfsFileRecordParser
     internal const uint AttributeTypeAttributeList = 0x20;
     internal const uint AttributeTypeFileName = 0x30;
     internal const uint AttributeTypeData = 0x80;
+    internal const uint AttributeTypeReparsePoint = 0xC0;
     private const uint AttributeTypeEnd = 0xffffffff;
     private const ushort AttributeFlagCompressed = 0x0001;
     private const ushort AttributeFlagSparse = 0x8000;
@@ -38,11 +39,13 @@ internal static class NtfsFileRecordParser
     private const int ResidentHeaderLength = 24;
     private const int NonResidentHeaderLength = 0x40;
     private const int NonResidentCompressedHeaderLength = 0x48;
+    private const uint ReparseTagWof = 0x80000017;
 
     /// <summary>
     /// Reads the size of the unnamed <c>$DATA</c> attribute from a file record in the form
     /// <c>FSCTL_GET_NTFS_FILE_RECORD</c> returns it: update sequence fixups already applied,
     /// so the last two bytes of each sector hold record data, not the update sequence number.
+    /// A WOF reparse point after it in the same record marks the size <see cref="NtfsRecordSize.IsWofCompressed"/>.
     /// </summary>
     public static NtfsDataSizeReadResult ReadDefaultDataSize(ReadOnlySpan<byte> record, out NtfsRecordSize size)
     {
@@ -63,41 +66,56 @@ internal static class NtfsFileRecordParser
             return NtfsDataSizeReadResult.Malformed;
         }
 
+        // Once the size is found, the walk goes on only to look for a reparse point, and whatever
+        // stops it there leaves the size found.
+        var found = false;
         var offset = (int)firstAttributeOffset;
         while (offset + 16 <= record.Length)
         {
             var attributeType = BinaryPrimitives.ReadUInt32LittleEndian(record.Slice(offset, 4));
             if (attributeType == AttributeTypeEnd)
             {
-                // The base record holds no first extent of the unnamed $DATA attribute; it lives in
-                // an extension record listed in $ATTRIBUTE_LIST.
-                return NtfsDataSizeReadResult.NotInBaseRecord;
+                // Without its first extent here, the unnamed $DATA attribute lives in an extension
+                // record listed in $ATTRIBUTE_LIST.
+                return found ? NtfsDataSizeReadResult.Found : NtfsDataSizeReadResult.NotInBaseRecord;
+            }
+
+            // Attributes are in type order, so none past this one is a reparse point.
+            if (found && attributeType > AttributeTypeReparsePoint)
+            {
+                return NtfsDataSizeReadResult.Found;
             }
 
             var attributeLength = BinaryPrimitives.ReadUInt32LittleEndian(record.Slice(offset + 4, 4));
             if (attributeLength < 16 || attributeLength > record.Length - offset)
             {
-                return NtfsDataSizeReadResult.Malformed;
+                return found ? NtfsDataSizeReadResult.Found : NtfsDataSizeReadResult.Malformed;
             }
 
             var attribute = record.Slice(offset, (int)attributeLength);
-            if (attributeType == AttributeTypeData && attribute[9] == 0)
+            if (!found && attributeType == AttributeTypeData && attribute[9] == 0)
             {
                 switch (ReadDataAttributeSize(attribute, out size))
                 {
                     case NtfsDataAttributeReadResult.Found:
-                        return NtfsDataSizeReadResult.Found;
+                        found = true;
+                        break;
                     case NtfsDataAttributeReadResult.Malformed:
                         return NtfsDataSizeReadResult.Malformed;
                 }
 
                 // A later extent in the base record means the first one is in an extension record.
             }
+            else if (found && attributeType == AttributeTypeReparsePoint)
+            {
+                size = size with { IsWofCompressed = IsWofReparsePoint(attribute) };
+                return NtfsDataSizeReadResult.Found;
+            }
 
             offset += (int)attributeLength;
         }
 
-        return NtfsDataSizeReadResult.Malformed;
+        return found ? NtfsDataSizeReadResult.Found : NtfsDataSizeReadResult.Malformed;
     }
 
     /// <summary>
@@ -142,6 +160,12 @@ internal static class NtfsFileRecordParser
     }
 
     public static bool IsNonResident(ReadOnlySpan<byte> attribute) => attribute[8] != 0;
+
+    /// <summary>A <c>$REPARSE_POINT</c> attribute whose tag is <c>IO_REPARSE_TAG_WOF</c>: the file is WOF-compressed.</summary>
+    public static bool IsWofReparsePoint(ReadOnlySpan<byte> attribute)
+        => TryGetResidentValue(attribute, out var value) &&
+            value.Length >= sizeof(uint) &&
+            BinaryPrimitives.ReadUInt32LittleEndian(value) == ReparseTagWof;
 
     public static bool IsUnnamed(ReadOnlySpan<byte> attribute) => attribute[9] == 0;
 

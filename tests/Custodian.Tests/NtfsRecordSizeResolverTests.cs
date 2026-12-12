@@ -38,7 +38,8 @@ public sealed class NtfsRecordSizeResolverTests : IDisposable
 
         var size = resolver.Resolve(@"C:\does-not-exist\file.bin", Record(0x0003_0000_0000_002a));
 
-        Assert.Equal((5_000L, 8_192L), size);
+        // A plain file reports its length, as GetCompressedFileSizeW does, not its whole clusters.
+        Assert.Equal((5_000L, 5_000L), size);
         Assert.Equal(1, resolver.Parsed);
         Assert.Equal(0, resolver.Fallbacks);
         Assert.Equal("NTFS record sizes parsed 1; fallbacks 0", resolver.GetDiagnostics()[0]);

@@ -97,26 +97,10 @@ public sealed class AllocatedSizeTests : IDisposable
     {
         var wof = Path.Combine(_root, "wof-xpress4k.txt");
         var plain = Path.Combine(_root, "plain.txt");
-        using (var stream = new FileStream(wof, FileMode.Create, FileAccess.ReadWrite))
-        {
-            WriteText(stream, 1 << 20);
-        }
-
         await File.WriteAllBytesAsync(plain, new byte[5_000]);
-
-        // WOF_EXTERNAL_INFO (version 1, file provider) and FILE_PROVIDER_EXTERNAL_INFO_V1 (version 1, XPRESS4K).
-        var backing = new byte[20];
-        foreach (var (offset, value) in new[] { (0, 1), (4, 2), (8, 1), (12, 0), (16, 0) })
+        if (!TryCreateWofFile(wof))
         {
-            BitConverter.TryWriteBytes(backing.AsSpan(offset), value);
-        }
-
-        using (var stream = new FileStream(wof, FileMode.Open, FileAccess.ReadWrite, FileShare.Read))
-        {
-            if (!DeviceIoControl(stream.SafeFileHandle, FsctlSetExternalBacking, backing, backing.Length, IntPtr.Zero, 0, out _, IntPtr.Zero))
-            {
-                return;
-            }
+            return;
         }
 
         var (result, probed) = await ScanAsync();
@@ -125,6 +109,38 @@ public sealed class AllocatedSizeTests : IDisposable
         Assert.True(entry.AllocatedSizeBytes < entry.LogicalSizeBytes / 2, $"Allocated {entry.AllocatedSizeBytes:n0}.");
         Assert.Equal(5_000, AssertMatchesProbe(result, plain).AllocatedSizeBytes);
         Assert.Equal([wof], probed);
+    }
+
+    [Theory]
+    [InlineData(123, 123, 123)] // resident
+    [InlineData(5_000, 8_192, 5_000)] // plain: whole clusters, reported as the length
+    [InlineData(60_000, 16_384, 16_384)] // compressed or sparse: the clusters in use
+    [InlineData(200_000, 200_704, 200_000)] // compressed data that did not shrink: capped at the length
+    [InlineData(16 << 20, 0, 0)] // sparse with no data written
+    public void MftRecordSizesReportWhatTheProbeReports(long logical, long allocated, long expected)
+    {
+        var options = new ScanOptions(@"C:\", ScanMode.Mft, CollectAllocatedSize: true);
+        var size = new NtfsRecordSize(logical, allocated);
+
+        Assert.Equal((logical, expected), size.Report(@"C:\does-not-exist\file.bin", options));
+        Assert.Equal((logical, logical), size.Report(@"C:\does-not-exist\file.bin", options with { CollectAllocatedSize = false }));
+    }
+
+    [Fact]
+    public void MftProbesWofCompressedFiles()
+    {
+        var wof = Path.Combine(_root, "wof-xpress4k.txt");
+        if (!TryCreateWofFile(wof))
+        {
+            return;
+        }
+
+        var options = new ScanOptions(@"C:\", ScanMode.Mft, CollectAllocatedSize: true);
+        var (logical, allocated) = new NtfsRecordSize(1 << 20, 0, IsWofCompressed: true).Report(wof, options);
+
+        Assert.Equal(1 << 20, logical);
+        Assert.Equal(FileSizeUtilities.GetAllocatedSize(wof, -1), allocated);
+        Assert.InRange(allocated, 1, (1 << 20) / 2);
     }
 
     [Fact]
@@ -219,6 +235,25 @@ public sealed class AllocatedSizeTests : IDisposable
         write(stream);
         stream.Flush(flushToDisk: true);
         return true;
+    }
+
+    /// <summary>Writes 1 MB of text, then compresses it with WOF (XPRESS4K). False if the volume refuses.</summary>
+    private static bool TryCreateWofFile(string path)
+    {
+        using (var stream = new FileStream(path, FileMode.Create, FileAccess.ReadWrite))
+        {
+            WriteText(stream, 1 << 20);
+        }
+
+        // WOF_EXTERNAL_INFO (version 1, file provider) and FILE_PROVIDER_EXTERNAL_INFO_V1 (version 1, XPRESS4K).
+        var backing = new byte[20];
+        foreach (var (offset, value) in new[] { (0, 1), (4, 2), (8, 1), (12, 0), (16, 0) })
+        {
+            BitConverter.TryWriteBytes(backing.AsSpan(offset), value);
+        }
+
+        using var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+        return DeviceIoControl(file.SafeFileHandle, FsctlSetExternalBacking, backing, backing.Length, IntPtr.Zero, 0, out _, IntPtr.Zero);
     }
 
     private static void WriteText(FileStream stream, int length)

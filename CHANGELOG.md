@@ -7,6 +7,7 @@ All notable changes to Custodian are tracked here.
 ### Changed
 
 - With Allocated turned on, recursive scans read each file's size on disk from its folder listing instead of opening every file, which made the option several times slower. Files are opened only when the listing can't show their size, mostly files compressed with `compact /exe` or CompactOS. Sizes stay the same: compressed and sparse files still show their real size on disk, and other files show their length. Two kinds of file now show different values. A file symbolic link counts as 0 bytes instead of the size of the file it points to. A Windows container layer file that Custodian couldn't read before shows its real size instead of its length.
+- With Allocated turned on, MFT scans show the same size on disk as recursive scans. A file that isn't compressed or sparse shows its length, where MFT scans used to round it up to whole clusters. A compressed or sparse file shows the clusters it uses, up to its length. A file compressed with `compact /exe` or CompactOS is opened to read its compressed size, because its file record doesn't hold it.
 
 ### Fixed
 

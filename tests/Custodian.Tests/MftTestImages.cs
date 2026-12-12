@@ -150,6 +150,15 @@ internal sealed class MftRecordBuilder
         return this;
     }
 
+    /// <summary>A resident <c>$REPARSE_POINT</c>: the tag, the length of the data, two reserved bytes, then the data.</summary>
+    public MftRecordBuilder ReparsePoint(uint tag, int dataLength = 16)
+    {
+        var value = new byte[8 + dataLength];
+        BinaryPrimitives.WriteUInt32LittleEndian(value, tag);
+        BinaryPrimitives.WriteUInt16LittleEndian(value.AsSpan(4), (ushort)dataLength);
+        return AddResident(NtfsFileRecordParser.AttributeTypeReparsePoint, value);
+    }
+
     public MftRecordBuilder AttributeList(params (uint Type, long Segment, long StartingVcn)[] entries)
     {
         return AddResident(

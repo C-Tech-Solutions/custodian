@@ -51,7 +51,7 @@ internal sealed class NtfsRecordSizeResolver
         if (!_recordPathDisabled && TryResolveFromNtfsRecord(record.FileReferenceNumber, out var size))
         {
             Parsed++;
-            return (size.LogicalSize, _options.CollectAllocatedSize ? size.AllocatedSize : size.LogicalSize);
+            return size.Report(fullPath, _options);
         }
 
         Fallbacks++;

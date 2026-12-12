@@ -265,6 +265,11 @@ internal static class MftRawRecordParser
                 case NtfsFileRecordParser.AttributeTypeData when NtfsFileRecordParser.IsUnnamed(attribute) && !result.HasData:
                     ReadData(attribute, result);
                     break;
+
+                // Comes after $DATA, which is in type order before it; only marks a size read from the same record.
+                case NtfsFileRecordParser.AttributeTypeReparsePoint when result.HasData && NtfsFileRecordParser.IsWofReparsePoint(attribute):
+                    result.DataSize = result.DataSize with { IsWofCompressed = true };
+                    break;
             }
         }
     }

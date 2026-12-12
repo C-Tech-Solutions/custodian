@@ -115,6 +115,19 @@ public sealed class NtfsFileRecordParserTests
     }
 
     [Fact]
+    public void ReadDefaultDataSizeKeepsTheSizeWhenAnAttributeAfterItIsMalformed()
+    {
+        var record = CreateBaseRecord();
+        WriteResidentDataAttribute(record, 56, valueLength: 123);
+        WriteAttribute(record, 56 + 152, type: 0xC0, length: 2_048);
+
+        var result = NtfsFileRecordParser.ReadDefaultDataSize(record, out var size);
+
+        Assert.Equal(NtfsDataSizeReadResult.Found, result);
+        Assert.Equal(new NtfsRecordSize(123, 123), size);
+    }
+
+    [Fact]
     public void ReadDefaultDataSizeRejectsRecordWithoutFileSignature()
     {
         var record = CreateBaseRecord();
