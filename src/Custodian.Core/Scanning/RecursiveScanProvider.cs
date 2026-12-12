@@ -538,8 +538,16 @@ public sealed class RecursiveScanProvider : IDiskScanProvider
     }
 }
 
-/// <summary>One directory record: what a single directory listing returns per entry.</summary>
-internal readonly record struct ScanItem(string Name, FileAttributes Attributes, long Length, DateTimeOffset LastWriteTimeUtc);
+/// <summary>
+/// One directory record: what a single directory listing returns per entry. <paramref name="AllocationSize"/>
+/// is the space the record shows for the file's data.
+/// </summary>
+internal readonly record struct ScanItem(
+    string Name,
+    FileAttributes Attributes,
+    long Length,
+    DateTimeOffset LastWriteTimeUtc,
+    long AllocationSize);
 
 internal interface IRecursiveScanFileSystem
 {
@@ -583,14 +591,23 @@ internal sealed class RecursiveScanFileSystem : IRecursiveScanFileSystem
         => Directory.Exists(path);
 
     public IEnumerable<ScanItem> EnumerateEntries(string directoryPath)
-        => new System.IO.Enumeration.FileSystemEnumerable<ScanItem>(
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return new DirectoryRecordListing(ToListingPath(directoryPath));
+        }
+
+        // .NET does not expose a record's allocation; elsewhere it is taken to be the length.
+        return new System.IO.Enumeration.FileSystemEnumerable<ScanItem>(
             ToListingPath(directoryPath),
             static (ref IOFileSystemEntry entry) => new ScanItem(
                 entry.FileName.ToString(),
                 entry.Attributes,
                 entry.Length,
-                entry.LastWriteTimeUtc),
+                entry.LastWriteTimeUtc,
+                entry.Length),
             ListingOptions);
+    }
 
     public bool IsCloudFilesReparsePoint(string directoryPath)
     {
@@ -644,8 +661,8 @@ internal sealed class RecursiveScanFileSystem : IRecursiveScanFileSystem
         => FileSizeUtilities.GetAllocatedSize(path, fallbackLength);
 
     /// <summary>
-    /// <see cref="System.IO.Enumeration.FileSystemEnumerable{TResult}"/> passes its path through
-    /// <see cref="Path.GetFullPath(string)"/>, which drops trailing dots and spaces from a path
+    /// <see cref="DirectoryRecordListing"/>, like <see cref="System.IO.Enumeration.FileSystemEnumerable{TResult}"/>,
+    /// passes its path through <see cref="Path.GetFullPath(string)"/>, which drops trailing dots and spaces from a path
     /// segment. NTFS allows such names, and the old engine listed them correctly, so those
     /// paths are listed in the <c>\\?\</c> form, which Windows takes unchanged.
     /// </summary>

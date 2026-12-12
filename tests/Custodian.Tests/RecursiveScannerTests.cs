@@ -729,7 +729,7 @@ public sealed class RecursiveScannerTests : IDisposable
             {
                 Interlocked.Increment(ref _entriesReturned);
                 OnEntry?.Invoke(i);
-                yield return new ScanItem($"f{i}.bin", FileAttributes.Archive, 100, time);
+                yield return new ScanItem($"f{i}.bin", FileAttributes.Archive, 100, time, 104);
             }
         }
 
@@ -900,7 +900,7 @@ public sealed class RecursiveScannerTests : IDisposable
                     var attributes = IsReparsePoint(child)
                         ? FileAttributes.Directory | FileAttributes.ReparsePoint
                         : FileAttributes.Directory;
-                    yield return new ScanItem($"d{i}", attributes, 0, BaseTime.AddMinutes(Hash(child)));
+                    yield return new ScanItem($"d{i}", attributes, 0, BaseTime.AddMinutes(Hash(child)), 0);
                 }
             }
 
@@ -909,7 +909,8 @@ public sealed class RecursiveScannerTests : IDisposable
             {
                 var attributes = f % 3 == 0 ? FileAttributes.Archive : FileAttributes.Archive | FileAttributes.Hidden;
                 var extension = (f % 4) switch { 0 => ".bin", 1 => ".TXT", 2 => string.Empty, _ => ".log" };
-                yield return new ScanItem($"f{f}{extension}", attributes, FileLength(indices, f), BaseTime.AddSeconds(Hash(indices) + f));
+                var length = FileLength(indices, f);
+                yield return new ScanItem($"f{f}{extension}", attributes, length, BaseTime.AddSeconds(Hash(indices) + f), (length + 4095) / 4096 * 4096);
             }
         }
 
