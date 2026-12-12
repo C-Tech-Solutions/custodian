@@ -182,6 +182,12 @@ fewer processors). `--threads <n>` sets that number, for example `--threads 1`
 or `2` for a spinning disk. Cloud-provider folders are always scanned on one
 thread.
 
+An option's value can also follow an equals sign, as in
+`--out=data.custodian-scan`. An unknown or misspelled option, an option without
+its value, or an extra argument stops the CLI before it does anything: it names
+the argument on stderr and exits with code 2. A scan or export that fails exits
+with code 1. `custodian --version` prints the version.
+
 MFT scans read the `$MFT` straight from the volume device: one sequential,
 read-only pass over the `$MFT`'s own clusters, then small reads of the attribute
 lists stored outside it for the few files whose name depends on them, with the

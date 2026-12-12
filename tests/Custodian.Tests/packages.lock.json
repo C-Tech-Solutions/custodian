@@ -374,6 +374,12 @@
           "Velopack": "[0.0.626, )"
         }
       },
+      "custodian.cli": {
+        "type": "Project",
+        "dependencies": {
+          "Custodian.Core": "[1.0.0, )"
+        }
+      },
       "custodian.core": {
         "type": "Project",
         "dependencies": {

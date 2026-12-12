@@ -29,6 +29,7 @@
     <ProjectReference Include="..\..\src\Custodian.Platform.Windows\Custodian.Platform.Windows.csproj" />
     <ProjectReference Include="..\..\src\Custodian.Tui\Custodian.Tui.csproj" />
     <ProjectReference Include="..\..\src\Custodian.App\Custodian.App.csproj" />
+    <ProjectReference Include="..\..\src\Custodian.Cli\Custodian.Cli.csproj" />
   </ItemGroup>
 
 </Project>
