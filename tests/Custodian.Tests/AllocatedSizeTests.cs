@@ -1,4 +1,8 @@
+using System.Runtime.InteropServices;
+using System.Text;
+using Custodian.Core.Model;
 using Custodian.Core.Scanning;
+using Microsoft.Win32.SafeHandles;
 
 namespace Custodian.Tests;
 
@@ -9,11 +13,135 @@ namespace Custodian.Tests;
 /// </summary>
 public sealed class AllocatedSizeTests : IDisposable
 {
+    private const uint FsctlSetCompression = 0x0009C040;
+    private const uint FsctlSetSparse = 0x000900C4;
+    private const uint FsctlSetExternalBacking = 0x0009030C;
+    private static readonly byte[] TextLine = Encoding.ASCII.GetBytes("the quick brown fox jumps over the lazy dog\r\n");
+
     private readonly string _root = Path.Combine(Path.GetTempPath(), "CustodianTests", Guid.NewGuid().ToString("N"));
 
     public AllocatedSizeTests()
     {
         Directory.CreateDirectory(_root);
+    }
+
+    [Fact]
+    public async Task PlainFilesReportTheirLengthWithoutBeingOpened()
+    {
+        int[] lengths = [0, 1, 100, 700, 5_000, 70_000, 1 << 20];
+        foreach (var length in lengths)
+        {
+            await File.WriteAllBytesAsync(Path.Combine(_root, $"plain-{length}.bin"), new byte[length]);
+        }
+
+        var (result, probed) = await ScanAsync();
+
+        Assert.Equal(lengths.Length, result.Root.Children.Count);
+        foreach (var entry in result.Root.Children)
+        {
+            Assert.Equal(entry.LogicalSizeBytes, entry.AllocatedSizeBytes);
+            Assert.Equal(FileSizeUtilities.GetAllocatedSize(entry.FullPath, -1), entry.AllocatedSizeBytes);
+        }
+
+        Assert.Equal(lengths.Sum(), result.Root.AllocatedSizeBytes);
+        Assert.Empty(probed);
+    }
+
+    [Fact]
+    public async Task CompressedFilesReportTheirCompressedSizeWithoutBeingOpened()
+    {
+        var text = Path.Combine(_root, "compressed-text.txt");
+        var small = Path.Combine(_root, "compressed-small.txt");
+        var random = Path.Combine(_root, "compressed-random.bin");
+        if (!TryCreateFile(text, FsctlSetCompression, stream => WriteText(stream, 1 << 20)) ||
+            !TryCreateFile(small, FsctlSetCompression, stream => WriteText(stream, 100)) ||
+            !TryCreateFile(random, FsctlSetCompression, stream => stream.Write(RandomBytes(200_000))))
+        {
+            return;
+        }
+
+        var (result, probed) = await ScanAsync();
+
+        var compressed = AssertMatchesProbe(result, text);
+        Assert.True(compressed.AllocatedSizeBytes < compressed.LogicalSizeBytes / 2, $"Allocated {compressed.AllocatedSizeBytes:n0}.");
+        Assert.Equal(100, AssertMatchesProbe(result, small).AllocatedSizeBytes);
+        Assert.Equal(200_000, AssertMatchesProbe(result, random).AllocatedSizeBytes);
+        Assert.Empty(probed);
+    }
+
+    [Fact]
+    public async Task SparseFilesReportTheirAllocatedSizeWithoutBeingOpened()
+    {
+        var partlyWritten = Path.Combine(_root, "sparse-64k-of-16mb.bin");
+        var empty = Path.Combine(_root, "sparse-empty-16mb.bin");
+        var created = TryCreateFile(partlyWritten, FsctlSetSparse, stream =>
+        {
+            stream.SetLength(16 << 20);
+            stream.Position = 8 << 20;
+            stream.Write(Enumerable.Repeat((byte)1, 65_536).ToArray());
+        });
+        if (!created || !TryCreateFile(empty, FsctlSetSparse, stream => stream.SetLength(16 << 20)))
+        {
+            return;
+        }
+
+        var (result, probed) = await ScanAsync();
+
+        Assert.Equal(65_536, AssertMatchesProbe(result, partlyWritten).AllocatedSizeBytes);
+        Assert.Equal(0, AssertMatchesProbe(result, empty).AllocatedSizeBytes);
+        Assert.Empty(probed);
+    }
+
+    [Fact]
+    public async Task WofCompressedFilesAreProbed()
+    {
+        var wof = Path.Combine(_root, "wof-xpress4k.txt");
+        var plain = Path.Combine(_root, "plain.txt");
+        using (var stream = new FileStream(wof, FileMode.Create, FileAccess.ReadWrite))
+        {
+            WriteText(stream, 1 << 20);
+        }
+
+        await File.WriteAllBytesAsync(plain, new byte[5_000]);
+
+        // WOF_EXTERNAL_INFO (version 1, file provider) and FILE_PROVIDER_EXTERNAL_INFO_V1 (version 1, XPRESS4K).
+        var backing = new byte[20];
+        foreach (var (offset, value) in new[] { (0, 1), (4, 2), (8, 1), (12, 0), (16, 0) })
+        {
+            BitConverter.TryWriteBytes(backing.AsSpan(offset), value);
+        }
+
+        using (var stream = new FileStream(wof, FileMode.Open, FileAccess.ReadWrite, FileShare.Read))
+        {
+            if (!DeviceIoControl(stream.SafeFileHandle, FsctlSetExternalBacking, backing, backing.Length, IntPtr.Zero, 0, out _, IntPtr.Zero))
+            {
+                return;
+            }
+        }
+
+        var (result, probed) = await ScanAsync();
+
+        var entry = AssertMatchesProbe(result, wof);
+        Assert.True(entry.AllocatedSizeBytes < entry.LogicalSizeBytes / 2, $"Allocated {entry.AllocatedSizeBytes:n0}.");
+        Assert.Equal(5_000, AssertMatchesProbe(result, plain).AllocatedSizeBytes);
+        Assert.Equal([wof], probed);
+    }
+
+    [Fact]
+    public async Task WithoutTheOptionCompressedFilesReportTheirLength()
+    {
+        var text = Path.Combine(_root, "compressed-text.txt");
+        if (!TryCreateFile(text, FsctlSetCompression, stream => WriteText(stream, 1 << 20)))
+        {
+            return;
+        }
+
+        var (result, probed) = await ScanAsync(collectAllocatedSize: false);
+
+        var entry = Assert.Single(result.Root.Children);
+        Assert.Equal(1 << 20, entry.LogicalSizeBytes);
+        Assert.Equal(1 << 20, entry.AllocatedSizeBytes);
+        Assert.Empty(probed);
     }
 
     [Fact]
@@ -54,6 +182,91 @@ public sealed class AllocatedSizeTests : IDisposable
 
         Assert.Equal(@"\\?\" + path, FileSizeUtilities.ToProbePath(path));
         Assert.Equal(@"\\?\UNC\server\share\" + path[3..], FileSizeUtilities.ToProbePath(@"\\server\share\" + path[3..]));
+    }
+
+    private async Task<(ScanResult Result, List<string> Probed)> ScanAsync(bool collectAllocatedSize = true)
+    {
+        var fileSystem = new ProbeRecordingFileSystem();
+        var result = await new RecursiveScanProvider(fileSystem).ScanAsync(
+            new ScanOptions(_root, ScanMode.Recursive, CollectAllocatedSize: collectAllocatedSize),
+            null,
+            CancellationToken.None);
+        Assert.Empty(result.SkippedEntries);
+        return (result, [.. fileSystem.Probed]);
+    }
+
+    /// <summary>The scan reports what <c>GetCompressedFileSizeW</c> reports for the file.</summary>
+    private static FileSystemEntry AssertMatchesProbe(ScanResult result, string path)
+    {
+        var entry = Assert.Single(result.Root.Children, child => child.FullPath == path);
+        Assert.Equal(FileSizeUtilities.GetAllocatedSize(path, -1), entry.AllocatedSizeBytes);
+        return entry;
+    }
+
+    /// <summary>
+    /// Creates a file, applies <paramref name="fsctl"/> while it is empty, then writes it. Data is flushed before
+    /// the file is closed, so its directory record shows the final allocation. False if the volume refuses.
+    /// </summary>
+    private static bool TryCreateFile(string path, uint fsctl, Action<FileStream> write)
+    {
+        using var stream = new FileStream(path, FileMode.Create, FileAccess.ReadWrite);
+        byte[]? input = fsctl == FsctlSetCompression ? [1, 0] : null;
+        if (!DeviceIoControl(stream.SafeFileHandle, fsctl, input, input?.Length ?? 0, IntPtr.Zero, 0, out _, IntPtr.Zero))
+        {
+            return false;
+        }
+
+        write(stream);
+        stream.Flush(flushToDisk: true);
+        return true;
+    }
+
+    private static void WriteText(FileStream stream, int length)
+    {
+        for (var written = 0; written < length; written += TextLine.Length)
+        {
+            stream.Write(TextLine, 0, Math.Min(TextLine.Length, length - written));
+        }
+    }
+
+    private static byte[] RandomBytes(int length)
+    {
+        var bytes = new byte[length];
+        new Random(7).NextBytes(bytes);
+        return bytes;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeviceIoControl(
+        SafeFileHandle device,
+        uint controlCode,
+        byte[]? input,
+        int inputSize,
+        IntPtr output,
+        int outputSize,
+        out int bytesReturned,
+        IntPtr overlapped);
+
+    /// <summary>The real file system, recording each file whose allocated size is probed.</summary>
+    private sealed class ProbeRecordingFileSystem : IRecursiveScanFileSystem
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<string> Probed { get; } = new();
+
+        public bool DirectoryExists(string path)
+            => RecursiveScanFileSystem.Instance.DirectoryExists(path);
+
+        public IEnumerable<ScanItem> EnumerateEntries(string directoryPath)
+            => RecursiveScanFileSystem.Instance.EnumerateEntries(directoryPath);
+
+        public bool IsCloudFilesReparsePoint(string directoryPath)
+            => RecursiveScanFileSystem.Instance.IsCloudFilesReparsePoint(directoryPath);
+
+        public long GetAllocatedSize(string path, long fallbackLength)
+        {
+            Probed.Enqueue(path);
+            return RecursiveScanFileSystem.Instance.GetAllocatedSize(path, fallbackLength);
+        }
     }
 
     public void Dispose()
