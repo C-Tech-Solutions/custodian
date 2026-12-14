@@ -254,31 +254,56 @@ public sealed class RecursiveScanProvider : IDiskScanProvider
     private FileSystemEntry CreateFileEntry(ScanItem item, string fullPath, ScanOptions options, List<SkippedEntry> skipped)
     {
         var length = item.Length;
-        var allocatedSize = length;
-        if (options.CollectAllocatedSize && !ShouldAvoidAllocatedSizeProbe(item.Attributes))
-        {
-            try
-            {
-                allocatedSize = _fileSystem.GetAllocatedSize(fullPath, length);
-            }
-            catch (Exception ex) when (IsRecoverableMetadataException(ex))
-            {
-                skipped.Add(new SkippedEntry(fullPath, $"Allocated size unavailable; used logical size. {ex.Message}"));
-            }
-        }
-
         return new FileSystemEntry
         {
             Name = item.Name,
             FullPath = fullPath,
             IsDirectory = false,
             LogicalSizeBytes = length,
-            AllocatedSizeBytes = allocatedSize,
+            AllocatedSizeBytes = options.CollectAllocatedSize ? GetAllocatedSize(item, fullPath, skipped) : length,
             FileCount = 1,
             Extension = GetExtension(item.Name).ToLowerInvariant(),
             Attributes = FileAttributesText.Get(item.Attributes),
             LastWriteTime = item.LastWriteTimeUtc
         };
+    }
+
+    /// <summary>
+    /// What <c>GetCompressedFileSizeW</c> reports for the file, read from its directory record where the record
+    /// shows it, so most files are never opened: a compressed or sparse file's record holds the clusters it uses,
+    /// and a plain file the record shows fully allocated reports its length.
+    /// </summary>
+    private long GetAllocatedSize(ScanItem item, string fullPath, List<SkippedEntry> skipped)
+    {
+        var length = item.Length;
+
+        // Opening a cloud placeholder can download it, so it keeps its logical size.
+        if (HasHydrationProneAttributes(item.Attributes))
+        {
+            return length;
+        }
+
+        if ((item.Attributes & (FileAttributes.Compressed | FileAttributes.SparseFile)) != 0)
+        {
+            return Math.Min(item.AllocationSize, length);
+        }
+
+        if (item.AllocationSize >= length)
+        {
+            return length;
+        }
+
+        // Less space than data and neither flag: a WOF-compressed file (compact /exe, CompactOS), whose data
+        // is in a stream the record does not count, or a file system whose records do not show allocation.
+        try
+        {
+            return _fileSystem.GetAllocatedSize(fullPath, length);
+        }
+        catch (Exception ex) when (IsRecoverableMetadataException(ex))
+        {
+            skipped.Add(new SkippedEntry(fullPath, $"Allocated size unavailable; used logical size. {ex.Message}"));
+            return length;
+        }
     }
 
     /// <summary>
@@ -395,9 +420,6 @@ public sealed class RecursiveScanProvider : IDiskScanProvider
 
         return false;
     }
-
-    private static bool ShouldAvoidAllocatedSizeProbe(FileAttributes attributes)
-        => HasHydrationProneAttributes(attributes);
 
     private static bool HasHydrationProneAttributes(FileAttributes attributes)
         => attributes.HasFlag(FileAttributes.Offline) ||
@@ -538,8 +560,16 @@ public sealed class RecursiveScanProvider : IDiskScanProvider
     }
 }
 
-/// <summary>One directory record: what a single directory listing returns per entry.</summary>
-internal readonly record struct ScanItem(string Name, FileAttributes Attributes, long Length, DateTimeOffset LastWriteTimeUtc);
+/// <summary>
+/// One directory record: what a single directory listing returns per entry. <paramref name="AllocationSize"/>
+/// is the space the record shows for the file's data.
+/// </summary>
+internal readonly record struct ScanItem(
+    string Name,
+    FileAttributes Attributes,
+    long Length,
+    DateTimeOffset LastWriteTimeUtc,
+    long AllocationSize);
 
 internal interface IRecursiveScanFileSystem
 {
@@ -583,14 +613,23 @@ internal sealed class RecursiveScanFileSystem : IRecursiveScanFileSystem
         => Directory.Exists(path);
 
     public IEnumerable<ScanItem> EnumerateEntries(string directoryPath)
-        => new System.IO.Enumeration.FileSystemEnumerable<ScanItem>(
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return new DirectoryRecordListing(ToListingPath(directoryPath));
+        }
+
+        // .NET does not expose a record's allocation; elsewhere it is taken to be the length.
+        return new System.IO.Enumeration.FileSystemEnumerable<ScanItem>(
             ToListingPath(directoryPath),
             static (ref IOFileSystemEntry entry) => new ScanItem(
                 entry.FileName.ToString(),
                 entry.Attributes,
                 entry.Length,
-                entry.LastWriteTimeUtc),
+                entry.LastWriteTimeUtc,
+                entry.Length),
             ListingOptions);
+    }
 
     public bool IsCloudFilesReparsePoint(string directoryPath)
     {
@@ -644,8 +683,8 @@ internal sealed class RecursiveScanFileSystem : IRecursiveScanFileSystem
         => FileSizeUtilities.GetAllocatedSize(path, fallbackLength);
 
     /// <summary>
-    /// <see cref="System.IO.Enumeration.FileSystemEnumerable{TResult}"/> passes its path through
-    /// <see cref="Path.GetFullPath(string)"/>, which drops trailing dots and spaces from a path
+    /// <see cref="DirectoryRecordListing"/>, like <see cref="System.IO.Enumeration.FileSystemEnumerable{TResult}"/>,
+    /// passes its path through <see cref="Path.GetFullPath(string)"/>, which drops trailing dots and spaces from a path
     /// segment. NTFS allows such names, and the old engine listed them correctly, so those
     /// paths are listed in the <c>\\?\</c> form, which Windows takes unchanged.
     /// </summary>

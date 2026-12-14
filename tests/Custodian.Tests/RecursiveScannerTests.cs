@@ -94,6 +94,9 @@ public sealed class RecursiveScannerTests : IDisposable
             FileAttributes.Archive |
             FileAttributes.Offline |
             (FileAttributes)0x00400000;
+
+        // A placeholder's record shows no space; without the placeholder check that sends it to the probe.
+        fileSystem.RecordAllocationOverrides[cloudFile] = 0;
         var provider = new RecursiveScanProvider(fileSystem);
 
         var result = await provider.ScanAsync(
@@ -122,6 +125,7 @@ public sealed class RecursiveScannerTests : IDisposable
             ThrowOnAllocatedSize = true
         };
         fileSystem.AttributeOverrides[cloudFile] = FileAttributes.Archive | (FileAttributes)attributeValue;
+        fileSystem.RecordAllocationOverrides[cloudFile] = 0;
         var provider = new RecursiveScanProvider(fileSystem);
 
         var result = await provider.ScanAsync(
@@ -255,6 +259,9 @@ public sealed class RecursiveScannerTests : IDisposable
         fileSystem.AttributeOverrides[unpinnedFile] =
             FileAttributes.Archive |
             (FileAttributes)0x00100000;
+
+        // A record showing less space than data is probed, as for a WOF-compressed file.
+        fileSystem.RecordAllocationOverrides[unpinnedFile] = 0;
         fileSystem.AllocatedSizeOverrides[unpinnedFile] = 7;
         var provider = new RecursiveScanProvider(fileSystem);
 
@@ -729,7 +736,7 @@ public sealed class RecursiveScannerTests : IDisposable
             {
                 Interlocked.Increment(ref _entriesReturned);
                 OnEntry?.Invoke(i);
-                yield return new ScanItem($"f{i}.bin", FileAttributes.Archive, 100, time);
+                yield return new ScanItem($"f{i}.bin", FileAttributes.Archive, 100, time, 104);
             }
         }
 
@@ -751,6 +758,9 @@ public sealed class RecursiveScannerTests : IDisposable
         public Dictionary<string, (int AfterEntries, Exception Exception)> ListingFailures { get; } = new(StringComparer.OrdinalIgnoreCase);
 
         public Dictionary<string, long> AllocatedSizeOverrides { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>File path to the allocation its directory record shows.</summary>
+        public Dictionary<string, long> RecordAllocationOverrides { get; } = new(StringComparer.OrdinalIgnoreCase);
 
         public HashSet<string> CloudFilesReparsePoints { get; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -784,10 +794,14 @@ public sealed class RecursiveScannerTests : IDisposable
         private IEnumerable<ScanItem> Enumerate(string directoryPath, (int AfterEntries, Exception Exception)? failure)
         {
             var returned = 0;
-            foreach (var item in RecursiveScanFileSystem.Instance.EnumerateEntries(directoryPath))
+            foreach (var listed in RecursiveScanFileSystem.Instance.EnumerateEntries(directoryPath))
             {
-                yield return AttributeOverrides.TryGetValue(Path.Join(directoryPath, item.Name), out var attributes)
-                    ? item with { Attributes = attributes }
+                var path = Path.Join(directoryPath, listed.Name);
+                var item = AttributeOverrides.TryGetValue(path, out var attributes)
+                    ? listed with { Attributes = attributes }
+                    : listed;
+                yield return RecordAllocationOverrides.TryGetValue(path, out var allocation)
+                    ? item with { AllocationSize = allocation }
                     : item;
 
                 if (failure is { } planned && ++returned == planned.AfterEntries)
@@ -900,7 +914,7 @@ public sealed class RecursiveScannerTests : IDisposable
                     var attributes = IsReparsePoint(child)
                         ? FileAttributes.Directory | FileAttributes.ReparsePoint
                         : FileAttributes.Directory;
-                    yield return new ScanItem($"d{i}", attributes, 0, BaseTime.AddMinutes(Hash(child)));
+                    yield return new ScanItem($"d{i}", attributes, 0, BaseTime.AddMinutes(Hash(child)), 0);
                 }
             }
 
@@ -909,7 +923,11 @@ public sealed class RecursiveScannerTests : IDisposable
             {
                 var attributes = f % 3 == 0 ? FileAttributes.Archive : FileAttributes.Archive | FileAttributes.Hidden;
                 var extension = (f % 4) switch { 0 => ".bin", 1 => ".TXT", 2 => string.Empty, _ => ".log" };
-                yield return new ScanItem($"f{f}{extension}", attributes, FileLength(indices, f), BaseTime.AddSeconds(Hash(indices) + f));
+                var length = FileLength(indices, f);
+
+                // f0 shows no allocation in its record, like a WOF-compressed file, so it is probed.
+                var recordAllocation = f == 0 ? 0 : (length + 4095) / 4096 * 4096;
+                yield return new ScanItem($"f{f}{extension}", attributes, length, BaseTime.AddSeconds(Hash(indices) + f), recordAllocation);
             }
         }
 

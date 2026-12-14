@@ -182,6 +182,19 @@ fewer processors). `--threads <n>` sets that number, for example `--threads 1`
 or `2` for a spinning disk. Cloud-provider folders are always scanned on one
 thread.
 
+`--allocated` also reads each file's size on disk, as the desktop app's
+Allocated option does: compressed, sparse and CompactOS files show the space
+they use, and other files show their length.
+
+An option's value can also follow an equals sign, as in
+`--out=data.custodian-scan`. An unknown or misspelled option, an option without
+its value or with a value it doesn't accept (`--threads 0`, `--mode fast`,
+`--format xml`), or an extra argument stops the CLI before it scans or loads
+anything: it names the argument on stderr and exits with code 2. Any argument
+that starts with a dash is read as an option, so a path that starts with one
+needs `.\` in front (`.\-data`). A scan or export that fails exits with code 1.
+`custodian --version` prints the version.
+
 MFT scans read the `$MFT` straight from the volume device: one sequential,
 read-only pass over the `$MFT`'s own clusters, then small reads of the attribute
 lists stored outside it for the few files whose name depends on them, with the

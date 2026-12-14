@@ -307,12 +307,7 @@ internal static class MftTreeBuilder
     }
 
     private static (long LogicalSize, long AllocatedSize) ResolveSize(string fullPath, NtfsFileRecord record, ScanOptions options)
-    {
-        var info = new FileInfo(fullPath);
-        var length = info.Length;
-        var allocated = options.CollectAllocatedSize ? FileSizeUtilities.GetAllocatedSize(fullPath, length) : length;
-        return (length, allocated);
-    }
+        => NtfsRecordSizeResolver.ResolveFromPath(fullPath, options);
 
     private static void Aggregate(FileSystemEntry entry, ScanGlobalIndexBuilder indexBuilder)
     {

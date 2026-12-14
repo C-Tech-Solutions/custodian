@@ -245,6 +245,95 @@ public sealed class MftRawRecordParserTests
         Assert.Equal(new NtfsRecordSize(10_000_000, 65_536), parsed.DataSize);
     }
 
+    [Theory]
+    [InlineData(0x80000017u, true)] // IO_REPARSE_TAG_WOF
+    [InlineData(0xA000000Cu, false)] // a symbolic link
+    [InlineData(0x90001018u, false)] // a Windows container layer file
+    public void ParseFindsTheWofReparsePoint(uint tag, bool wofCompressed)
+    {
+        var parsed = new MftRawRecord();
+        MftRawRecordParser.Parse(WofLikeRecord(tag).Build(), parsed);
+
+        // The collector marks the size, since the reparse point can be in another of the file's records.
+        Assert.Equal(new NtfsRecordSize(1_048_576, 0), parsed.DataSize);
+        Assert.Equal(wofCompressed, parsed.HasWofReparsePoint);
+        Assert.False(parsed.AttributesIncomplete);
+    }
+
+    [Fact]
+    public void ParseFindsAWofReparsePointInARecordWithoutData()
+    {
+        var parsed = new MftRawRecord();
+        MftRawRecordParser.Parse(new MftRecordBuilder(31).ExtensionOf((1UL << 48) | 30).ReparsePoint(0x80000017).Build(), parsed);
+
+        Assert.True(parsed.IsExtension);
+        Assert.False(parsed.HasData);
+        Assert.True(parsed.HasWofReparsePoint);
+
+        MftRawRecordParser.Parse(new MftRecordBuilder(32).StandardInformation(FileAttributes.Archive).FileName(ParentReference, "a.txt").ResidentData(5).Build(), parsed);
+        Assert.False(parsed.HasWofReparsePoint);
+    }
+
+    [Theory]
+    [InlineData(0x80000017u, true)]
+    [InlineData(0xA000000Cu, false)]
+    public void FileRecordParserMarksTheSizeOfWofCompressedFiles(uint tag, bool wofCompressed)
+    {
+        var record = WofLikeRecord(tag).Build(fixupsApplied: true);
+
+        Assert.Equal(NtfsDataSizeReadResult.Found, NtfsFileRecordParser.ReadDefaultDataSize(record, out var size));
+        Assert.Equal(new NtfsRecordSize(1_048_576, 0, wofCompressed), size);
+    }
+
+    /// <summary>
+    /// The per-file record read sees only the base record. A reparse point that NTFS moved to an extension record
+    /// could be WOF's, so the scan reads that file's size by path instead of showing the empty unnamed stream.
+    /// </summary>
+    [Theory]
+    [InlineData(true, true, false, true, false)]
+    [InlineData(true, true, true, false, true)]
+    [InlineData(true, false, false, false, false)]
+    [InlineData(false, true, false, false, false)]
+    public void FileRecordParserSendsAReparsePointOutsideTheBaseRecordToThePath(
+        bool attributeList,
+        bool reparseAttribute,
+        bool reparsePointInBase,
+        bool readByPath,
+        bool wofCompressed)
+    {
+        var builder = new MftRecordBuilder(30).StandardInformation(
+            FileAttributes.Archive | FileAttributes.SparseFile | (reparseAttribute ? FileAttributes.ReparsePoint : 0));
+        if (attributeList)
+        {
+            builder.AttributeList((NtfsFileRecordParser.AttributeTypeReparsePoint, reparsePointInBase ? 30 : 31, 0));
+        }
+
+        builder.FileName(ParentReference, "app.exe").NonResidentData(1_048_576, 1_048_576, onDiskSize: 0);
+        if (reparsePointInBase)
+        {
+            builder.ReparsePoint(0x80000017);
+        }
+
+        var expected = readByPath ? NtfsDataSizeReadResult.ReparsePointNotInBaseRecord : NtfsDataSizeReadResult.Found;
+        Assert.Equal(expected, NtfsFileRecordParser.ReadDefaultDataSize(builder.Build(fixupsApplied: true), out var size));
+        if (!readByPath)
+        {
+            Assert.Equal(new NtfsRecordSize(1_048_576, 0, wofCompressed), size);
+        }
+    }
+
+    /// <summary>
+    /// A file with a reparse point and an empty sparse unnamed stream, which is how a WOF-compressed file is
+    /// stored: its data is in the named stream WofCompressedData.
+    /// </summary>
+    private static MftRecordBuilder WofLikeRecord(uint tag)
+        => new MftRecordBuilder(30)
+            .StandardInformation(FileAttributes.Archive | FileAttributes.SparseFile | FileAttributes.ReparsePoint)
+            .FileName(ParentReference, "app.exe")
+            .NonResidentData(1_048_576, 1_048_576, onDiskSize: 0)
+            .NonResidentData(77_824, 77_824, streamName: "WofCompressedData")
+            .ReparsePoint(tag);
+
     [Fact]
     public void ParseIgnoresNamedStreamsAndLaterExtents()
     {

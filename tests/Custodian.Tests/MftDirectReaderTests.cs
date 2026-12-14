@@ -440,6 +440,51 @@ public sealed class MftDirectReaderTests
         Assert.Null(result.Records.Single(record => record.FileName == "partial.bin").Size);
     }
 
+    /// <summary>
+    /// NTFS can keep a WOF file's <c>$REPARSE_POINT</c> and its unnamed <c>$DATA</c> in different records of the file.
+    /// The size is marked WOF-compressed either way, so the scan probes it instead of showing the empty stream.
+    /// </summary>
+    [Fact]
+    public void ReadMarksAWofFileWhoseReparsePointAndDataAreInDifferentRecords()
+    {
+        const uint wof = 0x80000017;
+        const uint symbolicLink = 0xA000000C;
+        const uint data = NtfsFileRecordParser.AttributeTypeData;
+        const uint reparsePoint = NtfsFileRecordParser.AttributeTypeReparsePoint;
+        const FileAttributes attributes = FileAttributes.Archive | FileAttributes.SparseFile | FileAttributes.ReparsePoint;
+        var mft = SyntheticMft.CreateStandard(Layout);
+
+        var dataInBase = mft.Add(16).StandardInformation(attributes).AttributeList((reparsePoint, 17, 0))
+            .FileName(StrifeReference, "data-in-base.exe").NonResidentData(1_048_576, 1_048_576, onDiskSize: 0);
+        mft.Add(17).ExtensionOf(dataInBase.Reference).ReparsePoint(wof);
+
+        var reparseInBase = mft.Add(18).StandardInformation(attributes).AttributeList((data, 19, 0))
+            .FileName(StrifeReference, "reparse-in-base.exe").ReparsePoint(wof);
+        mft.Add(19).ExtensionOf(reparseInBase.Reference).NonResidentData(2_097_152, 2_097_152, onDiskSize: 0);
+
+        mft.Add(20).StandardInformation(attributes)
+            .FileName(StrifeReference, "one-record.exe").NonResidentData(4_096, 4_096, onDiskSize: 0).ReparsePoint(wof);
+
+        var link = mft.Add(21).StandardInformation(attributes).AttributeList((reparsePoint, 22, 0))
+            .FileName(StrifeReference, "link.bin").NonResidentData(8_192, 8_192, onDiskSize: 0);
+        mft.Add(22).ExtensionOf(link.Reference).ReparsePoint(symbolicLink);
+
+        // An extension record left from an earlier file in the same slot does not mark the size.
+        mft.Add(23).Sequence(2).StandardInformation(attributes).AttributeList((reparsePoint, 43, 0))
+            .FileName(StrifeReference, "reused-slot.exe").NonResidentData(16_384, 16_384, onDiskSize: 0);
+        mft.Add(43).ExtensionOf((1UL << 48) | 23).ReparsePoint(wof);
+
+        var result = Read(mft.CreateVolume(4096, Layout, 64));
+        var records = result.Records.ToDictionary(record => record.FileName);
+
+        Assert.Equal(new NtfsRecordSize(1_048_576, 0, IsWofCompressed: true), records["data-in-base.exe"].Size);
+        Assert.Equal(new NtfsRecordSize(2_097_152, 0, IsWofCompressed: true), records["reparse-in-base.exe"].Size);
+        Assert.Equal(new NtfsRecordSize(4_096, 0, IsWofCompressed: true), records["one-record.exe"].Size);
+        Assert.Equal(new NtfsRecordSize(8_192, 0), records["link.bin"].Size);
+        Assert.Equal(new NtfsRecordSize(16_384, 0), records["reused-slot.exe"].Size);
+        Assert.Equal(1, result.Statistics.ExtensionSequenceMismatch);
+    }
+
     [Fact]
     public void ReadCountsInUseRecordsWithoutAName()
     {

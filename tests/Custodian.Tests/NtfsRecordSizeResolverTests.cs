@@ -38,7 +38,8 @@ public sealed class NtfsRecordSizeResolverTests : IDisposable
 
         var size = resolver.Resolve(@"C:\does-not-exist\file.bin", Record(0x0003_0000_0000_002a));
 
-        Assert.Equal((5_000L, 8_192L), size);
+        // A plain file reports its length, as GetCompressedFileSizeW does, not its whole clusters.
+        Assert.Equal((5_000L, 5_000L), size);
         Assert.Equal(1, resolver.Parsed);
         Assert.Equal(0, resolver.Fallbacks);
         Assert.Equal("NTFS record sizes parsed 1; fallbacks 0", resolver.GetDiagnostics()[0]);
@@ -127,9 +128,37 @@ public sealed class NtfsRecordSizeResolverTests : IDisposable
                 "NTFS record sizes parsed 1; fallbacks 7",
                 "NTFS record size fallbacks by reason: call failed 3 (Win32 error 5: 2, Win32 error 1: 1); " +
                 "different record returned 1; record reused by another file 1; record did not parse 1; " +
-                "no unnamed $DATA in base record 1"
+                "no unnamed $DATA in base record 1; reparse point not in base record 0"
             ],
             resolver.GetDiagnostics());
+    }
+
+    [Fact]
+    public void ResolveReadsByPathAFileWhoseReparsePointIsNotInItsBaseRecord()
+    {
+        var resolver = SplitReparsePointResolver(collectAllocatedSize: true);
+
+        var size = resolver.Resolve(_fallbackFile, Record(0x0003_0000_0000_002a));
+
+        Assert.Equal((7L, 7L), size);
+        Assert.Equal(0, resolver.Parsed);
+        Assert.Equal(1, resolver.Fallbacks);
+        Assert.Equal(1, resolver.ReparsePointNotInBaseRecord);
+        Assert.EndsWith("; reparse point not in base record 1", resolver.GetDiagnostics()[1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ResolveKeepsTheRecordLengthOfASplitReparsePointFileWithoutAllocated()
+    {
+        var resolver = SplitReparsePointResolver(collectAllocatedSize: false);
+
+        var size = resolver.Resolve(_fallbackFile, Record(0x0003_0000_0000_002a));
+
+        // Only the allocated size depends on whether the file is WOF, so nothing is opened.
+        Assert.Equal((1_048_576L, 1_048_576L), size);
+        Assert.Equal(1, resolver.Parsed);
+        Assert.Equal(0, resolver.Fallbacks);
+        Assert.Equal(0, resolver.ReparsePointNotInBaseRecord);
     }
 
     [Fact]
@@ -183,6 +212,28 @@ public sealed class NtfsRecordSizeResolverTests : IDisposable
         Assert.Equal(150, calls);
         Assert.Null(resolver.DisabledAfterAttempts);
         Assert.Equal(2, resolver.GetDiagnostics().Count);
+    }
+
+    /// <summary>
+    /// A WOF-like file: its unnamed stream (1 MB, nothing on disk) is in the base record, and its reparse point is
+    /// in an extension record that the per-file read doesn't see.
+    /// </summary>
+    private static NtfsRecordSizeResolver SplitReparsePointResolver(bool collectAllocatedSize)
+    {
+        var record = new MftRecordBuilder(0x2a).Sequence(3)
+            .StandardInformation(FileAttributes.Archive | FileAttributes.SparseFile | FileAttributes.ReparsePoint)
+            .AttributeList((NtfsFileRecordParser.AttributeTypeReparsePoint, 0x2b, 0))
+            .FileName(5, "file.bin")
+            .NonResidentData(1_048_576, 1_048_576, onDiskSize: 0)
+            .Build(fixupsApplied: true);
+        return new NtfsRecordSizeResolver(
+            new ScanOptions(@"C:\", ScanMode.Mft, CollectAllocatedSize: collectAllocatedSize),
+            (long segment, byte[] output, out int bytesReturned, out int error) =>
+            {
+                error = 0;
+                bytesReturned = WriteOutput(output, segment, record);
+                return true;
+            });
     }
 
     private static NtfsFileRecord Record(ulong fileReferenceNumber) =>
