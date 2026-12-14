@@ -94,6 +94,9 @@ public sealed class RecursiveScannerTests : IDisposable
             FileAttributes.Archive |
             FileAttributes.Offline |
             (FileAttributes)0x00400000;
+
+        // A placeholder's record shows no space; without the placeholder check that sends it to the probe.
+        fileSystem.RecordAllocationOverrides[cloudFile] = 0;
         var provider = new RecursiveScanProvider(fileSystem);
 
         var result = await provider.ScanAsync(
@@ -122,6 +125,7 @@ public sealed class RecursiveScannerTests : IDisposable
             ThrowOnAllocatedSize = true
         };
         fileSystem.AttributeOverrides[cloudFile] = FileAttributes.Archive | (FileAttributes)attributeValue;
+        fileSystem.RecordAllocationOverrides[cloudFile] = 0;
         var provider = new RecursiveScanProvider(fileSystem);
 
         var result = await provider.ScanAsync(

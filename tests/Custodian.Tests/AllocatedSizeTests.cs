@@ -226,13 +226,14 @@ public sealed class AllocatedSizeTests : IDisposable
             }
         }
 
-        string[] wofFiles = [Path.Combine(dotted, "wof "), Path.Combine(deep, "wof.txt")];
-        var wofCreated = wofFiles.All(path => TryCreateWofFile(@"\\?\" + path));
+        // Only the WOF files the volume let this test create are expected to be probed.
+        string[] wofFiles = [.. new[] { Path.Combine(dotted, "wof "), Path.Combine(deep, "wof.txt") }
+            .Where(path => TryCreateWofFile(@"\\?\" + path))];
 
         var (result, probed) = await ScanAsync();
 
         var options = new ScanOptions(@"C:\", ScanMode.Mft, CollectAllocatedSize: true);
-        foreach (var path in files.Select(file => file.Path).Concat(wofCreated ? wofFiles : []))
+        foreach (var path in files.Select(file => file.Path).Concat(wofFiles))
         {
             var entry = FindEntry(result.Root, path);
             Assert.Equal(FileSizeUtilities.GetAllocatedSize(path, -1), entry.AllocatedSizeBytes);
@@ -241,7 +242,7 @@ public sealed class AllocatedSizeTests : IDisposable
         }
 
         // Only WOF files are opened: the folder listing holds the size of the others.
-        Assert.Equal(wofCreated ? wofFiles.Order(StringComparer.Ordinal) : [], probed.Order(StringComparer.Ordinal));
+        Assert.Equal(wofFiles.Order(StringComparer.Ordinal), probed.Order(StringComparer.Ordinal));
     }
 
     [Theory]

@@ -155,8 +155,11 @@ internal sealed class NtfsRecordSizeResolver
             case NtfsDataSizeReadResult.NotInBaseRecord:
                 DataNotInBaseRecord++;
                 return false;
+            case NtfsDataSizeReadResult.ReparsePointNotInBaseRecord when !_options.CollectAllocatedSize:
+                // The record holds the length; only the allocated size depends on whether the file is WOF.
+                return true;
             case NtfsDataSizeReadResult.ReparsePointNotInBaseRecord:
-                // It may be a WOF file, whose size only a probe can give.
+                // It may be a WOF file, whose allocated size only a probe can give.
                 ReparsePointNotInBaseRecord++;
                 return false;
             default:
