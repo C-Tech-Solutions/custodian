@@ -84,6 +84,7 @@ public sealed class CliTests : IDisposable
     [Theory]
     [InlineData("-silent", "Unknown option for scan: -silent. Did you mean --silent?")]
     [InlineData("-z", "Unknown option for scan: -z.")]
+    [InlineData("-", "Unknown option for scan: -.")]
     public async Task ADashArgumentIsAnOptionEvenBeforeThePath(string option, string message)
     {
         // Before, the first argument was the path whatever it was, so "-silent" was scanned as a folder.
@@ -260,6 +261,8 @@ public sealed class CliTests : IDisposable
     [InlineData("scan", "--help")]
     [InlineData("scan", "C:\\Data", "--bogus", "-h")]
     [InlineData("scan", "--threads", "0", "--help")]
+    [InlineData("scan", "C:\\Data", "--out", "-h")]
+    [InlineData("scan", "C:\\Data", "--out", "-H")]
     [InlineData("export", "--help")]
     [InlineData("export", "x.custodian-scan", "--format", "xml", "-H")]
     public async Task HelpWorks(params string[] args)

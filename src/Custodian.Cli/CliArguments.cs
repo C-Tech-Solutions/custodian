@@ -12,9 +12,9 @@ internal sealed record CliCommand(string Name, IReadOnlyList<CliOption> Options)
 /// <summary>
 /// A command's arguments, checked against its option table. Option names ignore case. A value follows its
 /// option as the next argument or after <c>=</c> (<c>--out=file</c>). An argument that starts with <c>--</c>
-/// is never taken as a value, so <c>--out --silent</c> is <c>--out</c> without a value; <c>--out=--silent</c>
-/// still works. An empty value counts as missing. Any other argument that starts with a dash is an option,
-/// never the path, so <c>-silent</c> is reported as unknown wherever it is. When an option is given twice,
+/// is never taken as a value, and neither is <c>-h</c>, so <c>--out --silent</c> is <c>--out</c> without a value;
+/// <c>--out=--silent</c> still works. An empty value counts as missing. Any other argument that starts with a
+/// dash, <c>-</c> included, is an option, never the path, so <c>-silent</c> is reported as unknown wherever it is. When an option is given twice,
 /// the first value counts.
 /// </summary>
 internal sealed class CliArguments
@@ -58,7 +58,7 @@ internal sealed class CliArguments
                 continue;
             }
 
-            if (arg.Length < 2 || arg[0] != '-')
+            if (!arg.StartsWith('-'))
             {
                 if (parsed.Positional is null)
                 {
@@ -102,7 +102,7 @@ internal sealed class CliArguments
             {
                 value = arg[(equals + 1)..];
             }
-            else if (i + 1 < args.Count && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
+            else if (i + 1 < args.Count && !args[i + 1].StartsWith("--", StringComparison.Ordinal) && !IsHelp(args[i + 1]))
             {
                 value = args[++i];
             }
