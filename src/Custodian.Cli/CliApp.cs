@@ -7,7 +7,10 @@ using Custodian.Core.Storage;
 
 namespace Custodian.Cli;
 
-/// <summary>The <c>custodian</c> command line. Exit codes: 0 done, 1 failed, 2 usage error, 130 cancelled.</summary>
+/// <summary>
+/// The <c>custodian</c> command line. Exit codes: 0 done, 1 failed, 2 usage error. Usage errors, including a
+/// value an option doesn't accept, are found before any scanning or loading starts.
+/// </summary>
 internal static class CliApp
 {
     internal static readonly CliCommand Scan = new("scan",
@@ -101,10 +104,19 @@ internal static class CliApp
             return UsageError(output, error, "scan requires a path.");
         }
 
+        ScanOptions options;
+        try
+        {
+            options = CreateScanOptions(parsed);
+        }
+        catch (ArgumentException ex)
+        {
+            return UsageError(output, error, ex.Message);
+        }
+
         var outPath = parsed.GetValue("--out");
         var exportPath = parsed.GetValue("--export");
         var silent = parsed.HasFlag("--silent");
-        var options = CreateScanOptions(parsed);
         var scanner = new DiskScanner();
         var progress = silent
             ? null
@@ -155,6 +167,12 @@ internal static class CliApp
 
         var scanPath = parsed.Positional;
         var format = parsed.GetValue("--format") ?? "csv";
+        var json = string.Equals(format, "json", StringComparison.OrdinalIgnoreCase);
+        if (!json && !string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase))
+        {
+            return UsageError(output, error, $"Unsupported export format: {format}. Use csv or json.");
+        }
+
         var outPath = parsed.GetValue("--out");
         if (string.IsNullOrWhiteSpace(outPath))
         {
@@ -162,16 +180,13 @@ internal static class CliApp
         }
 
         var result = await new ScanStore().LoadAsync(scanPath);
-        switch (format.ToLowerInvariant())
+        if (json)
         {
-            case "csv":
-                await ScanExporter.ExportCsvAsync(result, outPath);
-                break;
-            case "json":
-                await ScanExporter.ExportJsonAsync(result, outPath);
-                break;
-            default:
-                return UsageError(output, error, $"Unsupported export format: {format}");
+            await ScanExporter.ExportJsonAsync(result, outPath);
+        }
+        else
+        {
+            await ScanExporter.ExportCsvAsync(result, outPath);
         }
 
         output.WriteLine($"Exported {outPath}");
@@ -277,13 +292,19 @@ internal static class CliApp
 
             Usage:
               custodian scan <path> [--mode auto|recursive|mft] [--threads <n>] [--mft-read direct|enum] [--allocated] [--out file.custodian-scan] [--export file.csv|file.json] [--silent]
-              custodian export <file.custodian-scan> --format csv|json --out <file>
+              custodian export <file.custodian-scan> [--format csv|json] --out <file>
               custodian --help | --version
 
             Options:
+              --allocated    Also read each file's allocated size: compressed, sparse and CompactOS files report the space they use.
               --threads <n>  Directories the recursive engine lists at once (1-64; default: processor count, at most 8).
+              --format       Export format (default: csv).
               An option's value can also follow an equals sign: --out=data.custodian-scan.
-              An unknown option, an option without its value or an extra argument stops with exit code 2.
+              An unknown option, an option without its value or with a value it doesn't accept, or an extra
+              argument stops with exit code 2 before anything is scanned or loaded. A path that starts with a
+              dash needs .\ in front (.\-data), or it is read as an option.
+
+            Exit codes: 0 done, 1 failed, 2 usage error.
 
             --mft-read applies to MFT scans (elevated, NTFS volume):
               direct  read the $MFT from the volume device, falling back to enum if that fails (default)

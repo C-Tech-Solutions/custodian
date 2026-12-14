@@ -1,5 +1,7 @@
 using Custodian.Cli;
+using Custodian.Core.Formatting;
 using Custodian.Core.Model;
+using Custodian.Core.Storage;
 
 namespace Custodian.Tests;
 
@@ -28,6 +30,7 @@ public sealed class CliTests : IDisposable
     [InlineData("--OUTT", "Unknown option for scan: --OUTT. Did you mean --out?")]
     [InlineData("--thread=4", "Unknown option for scan: --thread. Did you mean --threads?")]
     [InlineData("-silent", "Unknown option for scan: -silent. Did you mean --silent?")]
+    [InlineData("-x=1", "Unknown option for scan: -x.")]
     [InlineData("--format", "Unknown option for scan: --format.")]
     [InlineData("--silent=yes", "--silent doesn't take a value.")]
     [InlineData("extra", "Unexpected argument: extra. Put a path that contains spaces in quotes.")]
@@ -76,6 +79,67 @@ public sealed class CliTests : IDisposable
 
         AssertUsageError(await RunAsync("export", _scanFile, option), message);
         AssertUsageError(await RunAsync("export", _scanFile, option, "--out", Path.Combine(_root, "x.csv")), message);
+    }
+
+    [Theory]
+    [InlineData("-silent", "Unknown option for scan: -silent. Did you mean --silent?")]
+    [InlineData("-z", "Unknown option for scan: -z.")]
+    public async Task ADashArgumentIsAnOptionEvenBeforeThePath(string option, string message)
+    {
+        // Before, the first argument was the path whatever it was, so "-silent" was scanned as a folder.
+        AssertUsageError(await RunAsync("scan", option, _data), message);
+        AssertUsageError(await RunAsync("scan", option), message);
+        AssertUsageError(await RunAsync("export", option, _scanFile, "--out", "x.csv"), message.Replace("scan:", "export:", StringComparison.Ordinal).Replace(" Did you mean --silent?", "", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("--out=")]
+    [InlineData("--out", "")]
+    [InlineData("--out", "  ")]
+    public async Task AnEmptyValueIsAMissingValue(params string[] option)
+    {
+        AssertUsageError(await RunAsync(["scan", _data, "--silent", .. option]), "--out needs a value: --out <file>");
+        Assert.Empty(Directory.GetFiles(_root));
+    }
+
+    [Theory]
+    [InlineData("--threads=0", "--threads must be a whole number from 1 to 64: 0")]
+    [InlineData("--threads=65", "--threads must be a whole number from 1 to 64: 65")]
+    [InlineData("--threads=two", "--threads must be a whole number from 1 to 64: two")]
+    [InlineData("--threads=-1", "--threads must be a whole number from 1 to 64: -1")]
+    [InlineData("--mode=fast", "Unsupported scan mode: fast")]
+    [InlineData("--mft-read=raw", "Unsupported MFT read: raw")]
+    public async Task ScanRejectsAValueItDoesNotAcceptBeforeScanning(string option, string message)
+    {
+        // A path that doesn't exist would fail the scan with exit code 1, so 2 shows nothing was scanned.
+        var missing = Path.Combine(_root, "missing");
+
+        AssertUsageError(await RunAsync("scan", missing, option, "--out", _scanFile), message);
+        Assert.False(File.Exists(_scanFile));
+    }
+
+    [Fact]
+    public async Task ExportRejectsAFormatItDoesNotKnowBeforeLoading()
+    {
+        // The scan file doesn't exist, so loading it first would fail with exit code 1.
+        var run = await RunAsync("export", Path.Combine(_root, "missing.custodian-scan"), "--format", "xml", "--out", Path.Combine(_root, "x.xml"));
+
+        AssertUsageError(run, "Unsupported export format: xml. Use csv or json.");
+    }
+
+    [Fact]
+    public async Task FailuresExitWithOne()
+    {
+        var missing = Path.Combine(_root, "missing");
+        var scan = await RunAsync("scan", missing, "--silent");
+        Assert.Equal(1, scan.ExitCode);
+        Assert.Equal("", scan.Output);
+        Assert.Contains("missing", scan.Error);
+
+        var export = await RunAsync("export", Path.Combine(_root, "missing.custodian-scan"), "--format=JSON", "--out", Path.Combine(_root, "x.json"));
+        Assert.Equal(1, export.ExitCode);
+        Assert.Equal("", export.Output);
+        Assert.NotEqual("", export.Error);
     }
 
     [Fact]
@@ -152,12 +216,39 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
-    public async Task ValueProblemsStillExitWithOne()
+    public async Task AllocatedReachesTheScanAndTheSavedFile()
     {
-        var run = await RunAsync("scan", _data, "--threads", "0");
+        // 16 MB sparse with 64 KB written.
+        var created = AllocatedSizeTests.TryCreateFile(Path.Combine(_data, "sparse.bin"), AllocatedSizeTests.FsctlSetSparse, stream =>
+        {
+            stream.SetLength(16 << 20);
+            stream.Position = 8 << 20;
+            stream.Write(Enumerable.Repeat((byte)1, 65_536).ToArray());
+        });
+        if (!created)
+        {
+            return;
+        }
 
-        Assert.Equal(1, run.ExitCode);
-        Assert.Equal("--threads must be a whole number from 1 to 64: 0" + Environment.NewLine, run.Error);
+        const long logical = 2_000 + (16 << 20);
+        var without = await RunAsync("scan", _data, "--mode", "recursive", "--out", _scanFile, "--silent");
+        Assert.Equal((0, "", ""), (without.ExitCode, without.Output, without.Error));
+        var plain = await new ScanStore().LoadAsync(_scanFile);
+        Assert.Equal((logical, logical), (plain.Root.LogicalSizeBytes, plain.Root.AllocatedSizeBytes));
+
+        foreach (var allocated in new[] { "--allocated", "--ALLOCATED" })
+        {
+            var with = await RunAsync("scan", _data, "--mode", "recursive", allocated, "--out", _scanFile, "--silent");
+            Assert.Equal((0, "", ""), (with.ExitCode, with.Output, with.Error));
+            var loaded = await new ScanStore().LoadAsync(_scanFile);
+
+            // Plain files report their length, as GetCompressedFileSizeW does; the sparse file the 64 KB it uses.
+            Assert.Equal((logical, 2_000L + 65_536), (loaded.Root.LogicalSizeBytes, loaded.Root.AllocatedSizeBytes));
+        }
+
+        var summary = await RunAsync("scan", _data, "--mode=recursive", "--allocated");
+        Assert.Equal(0, summary.ExitCode);
+        Assert.Contains($"Size:       {SizeFormatter.Format(logical)} logical, {SizeFormatter.Format(2_000 + 65_536)} allocated", summary.Output);
     }
 
     [Theory]
@@ -168,7 +259,9 @@ public sealed class CliTests : IDisposable
     [InlineData("HELP")]
     [InlineData("scan", "--help")]
     [InlineData("scan", "C:\\Data", "--bogus", "-h")]
+    [InlineData("scan", "--threads", "0", "--help")]
     [InlineData("export", "--help")]
+    [InlineData("export", "x.custodian-scan", "--format", "xml", "-H")]
     public async Task HelpWorks(params string[] args)
     {
         var run = await RunAsync(args);
@@ -181,7 +274,9 @@ public sealed class CliTests : IDisposable
 
     [Theory]
     [InlineData("--version")]
+    [InlineData("--VERSION")]
     [InlineData("scan", "--version")]
+    [InlineData("export", "x.custodian-scan", "--version")]
     public async Task VersionWorks(params string[] args)
     {
         var run = await RunAsync(args);

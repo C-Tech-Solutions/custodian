@@ -13,7 +13,9 @@ internal sealed record CliCommand(string Name, IReadOnlyList<CliOption> Options)
 /// A command's arguments, checked against its option table. Option names ignore case. A value follows its
 /// option as the next argument or after <c>=</c> (<c>--out=file</c>). An argument that starts with <c>--</c>
 /// is never taken as a value, so <c>--out --silent</c> is <c>--out</c> without a value; <c>--out=--silent</c>
-/// still works. When an option is given twice, the first value counts.
+/// still works. An empty value counts as missing. Any other argument that starts with a dash is an option,
+/// never the path, so <c>-silent</c> is reported as unknown wherever it is. When an option is given twice,
+/// the first value counts.
 /// </summary>
 internal sealed class CliArguments
 {
@@ -56,7 +58,7 @@ internal sealed class CliArguments
                 continue;
             }
 
-            if (!arg.StartsWith("--", StringComparison.Ordinal))
+            if (arg.Length < 2 || arg[0] != '-')
             {
                 if (parsed.Positional is null)
                 {
@@ -64,9 +66,7 @@ internal sealed class CliArguments
                 }
                 else
                 {
-                    parsed.Error ??= arg.StartsWith('-')
-                        ? UnknownOption(command, arg)
-                        : $"Unexpected argument: {arg}. Put a path that contains spaces in quotes.";
+                    parsed.Error ??= $"Unexpected argument: {arg}. Put a path that contains spaces in quotes.";
                 }
 
                 continue;
@@ -74,7 +74,9 @@ internal sealed class CliArguments
 
             var equals = arg.IndexOf('=', StringComparison.Ordinal);
             var name = equals < 0 ? arg : arg[..equals];
-            var option = command.Options.FirstOrDefault(o => string.Equals(o.Name, name, StringComparison.OrdinalIgnoreCase));
+            var option = arg.StartsWith("--", StringComparison.Ordinal)
+                ? command.Options.FirstOrDefault(o => string.Equals(o.Name, name, StringComparison.OrdinalIgnoreCase))
+                : null;
             if (option is null)
             {
                 parsed.Error ??= UnknownOption(command, name);
@@ -105,7 +107,7 @@ internal sealed class CliArguments
                 value = args[++i];
             }
 
-            if (value is null)
+            if (string.IsNullOrWhiteSpace(value))
             {
                 parsed.Error ??= $"{option.Name} needs a value: {option.Name} <{option.ValueName}>";
                 continue;
