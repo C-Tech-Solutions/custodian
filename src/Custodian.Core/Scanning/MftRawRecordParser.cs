@@ -100,6 +100,12 @@ internal sealed class MftRawRecord
 
     public NtfsRecordSize DataSize { get; set; }
 
+    /// <summary>
+    /// The record holds a <c>$REPARSE_POINT</c> with the WOF tag. A file's reparse point can be in a different record
+    /// from its unnamed <c>$DATA</c>, so the collector marks the file's size from any of its records.
+    /// </summary>
+    public bool HasWofReparsePoint { get; set; }
+
     /// <summary>The attribute walk stopped at an attribute that did not fit; fields after it are missing.</summary>
     public bool AttributesIncomplete { get; set; }
 
@@ -126,6 +132,7 @@ internal sealed class MftRawRecord
         NameCount = 0;
         HasData = false;
         DataSize = default;
+        HasWofReparsePoint = false;
         AttributesIncomplete = false;
     }
 }
@@ -266,9 +273,8 @@ internal static class MftRawRecordParser
                     ReadData(attribute, result);
                     break;
 
-                // Comes after $DATA, which is in type order before it; only marks a size read from the same record.
-                case NtfsFileRecordParser.AttributeTypeReparsePoint when result.HasData && NtfsFileRecordParser.IsWofReparsePoint(attribute):
-                    result.DataSize = result.DataSize with { IsWofCompressed = true };
+                case NtfsFileRecordParser.AttributeTypeReparsePoint when NtfsFileRecordParser.IsWofReparsePoint(attribute):
+                    result.HasWofReparsePoint = true;
                     break;
             }
         }

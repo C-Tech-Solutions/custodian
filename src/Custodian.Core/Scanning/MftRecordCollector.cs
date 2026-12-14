@@ -14,8 +14,9 @@ namespace Custodian.Core.Scanning;
 /// the file's attribute list where it has one, and in the base record's attribute order where it has none.
 /// <para>
 /// Its size is the first extent of the unnamed <c>$DATA</c> attribute, from the base record or else the
-/// lowest-numbered extension record that holds it. Extension records are tied to their file by the base record
-/// reference in their header. An attribute list stored outside the <c>$MFT</c> is read from the volume only for
+/// lowest-numbered extension record that holds it. A WOF reparse point in any of the file's records marks that size
+/// <see cref="NtfsRecordSize.IsWofCompressed"/>, wherever the <c>$DATA</c> is. Extension records are tied to their
+/// file by the base record reference in their header. An attribute list stored outside the <c>$MFT</c> is read from the volume only for
 /// the files whose name depends on it.
 /// </para>
 /// </remarks>
@@ -93,7 +94,8 @@ internal sealed class MftRecordCollector
             HasWin32Name = record.HasWin32Name,
             PassedOverFirstName = record.PassedOverFirstName,
             NameCount = record.NameCount,
-            Size = record.HasData ? record.DataSize : null
+            Size = record.HasData ? record.DataSize : null,
+            IsWofCompressed = record.HasWofReparsePoint
         };
 
         if (!record.HasAttributeList)
@@ -153,6 +155,7 @@ internal sealed class MftRecordCollector
 
                 _statistics.ExtensionsAttached++;
                 file.NameCount += extension.NameCount;
+                file.IsWofCompressed |= extension.HasWofReparsePoint;
 
                 // Same rule as within one record: the first name, unless a Win32 name comes later.
                 if (extension.Name is not null && (file.Name is null || (!file.HasWin32Name && extension.HasWin32Name)))
@@ -281,7 +284,8 @@ internal sealed class MftRecordCollector
             record.PassedOverFirstName,
             record.NameCount,
             record.NameCandidates.Count > 0 ? [.. record.NameCandidates] : null,
-            record.HasData ? record.DataSize : null));
+            record.HasData ? record.DataSize : null,
+            record.HasWofReparsePoint));
     }
 
     private NtfsFileRecord? Complete(PendingFile file)
@@ -326,7 +330,7 @@ internal sealed class MftRecordCollector
             file.Attributes,
             file.Name)
         {
-            Size = isDirectory ? null : file.Size,
+            Size = isDirectory ? null : file.IsWofCompressed && file.Size is { } size ? size with { IsWofCompressed = true } : file.Size,
             LastWriteTime = file.LastWriteTime
         };
     }
@@ -357,6 +361,7 @@ internal sealed class MftRecordCollector
         public bool PassedOverFirstName { get; set; }
         public int NameCount { get; set; }
         public NtfsRecordSize? Size { get; set; }
+        public bool IsWofCompressed { get; set; }
         public NameOrder? NameOrder { get; set; }
         public List<ExtensionPart>? Extensions { get; set; }
     }
@@ -381,5 +386,6 @@ internal sealed class MftRecordCollector
         bool PassedOverFirstName,
         int NameCount,
         MftNameCandidate[]? NameCandidates,
-        NtfsRecordSize? Size);
+        NtfsRecordSize? Size,
+        bool HasWofReparsePoint);
 }

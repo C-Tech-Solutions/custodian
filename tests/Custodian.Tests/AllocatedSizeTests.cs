@@ -13,8 +13,8 @@ namespace Custodian.Tests;
 /// </summary>
 public sealed class AllocatedSizeTests : IDisposable
 {
-    private const uint FsctlSetCompression = 0x0009C040;
-    private const uint FsctlSetSparse = 0x000900C4;
+    internal const uint FsctlSetCompression = 0x0009C040;
+    internal const uint FsctlSetSparse = 0x000900C4;
     private const uint FsctlSetExternalBacking = 0x0009030C;
     private static readonly byte[] TextLine = Encoding.ASCII.GetBytes("the quick brown fox jumps over the lazy dog\r\n");
 
@@ -180,6 +180,70 @@ public sealed class AllocatedSizeTests : IDisposable
         Assert.Equal(100, FileSizeUtilities.GetAllocatedSize(deepFile, -1));
     }
 
+    /// <summary>
+    /// Compressed, sparse and WOF files in a folder whose name ends in a dot, with a name that ends in a space,
+    /// and past 260 characters: the plain path form can't open them, so a lookup by plain path would show their
+    /// length. Both the recursive scan and the MFT scan's lookup by path report what the probe reports.
+    /// </summary>
+    [Fact]
+    public async Task FilesUnderPathsThePlainFormCannotOpenReportTheirAllocatedSize()
+    {
+        var dotted = Path.Combine(_root, "dotted.");
+        var deep = _root;
+        while (deep.Length < 280)
+        {
+            deep = Path.Combine(deep, new string('d', 40));
+        }
+
+        Directory.CreateDirectory(@"\\?\" + dotted);
+        Directory.CreateDirectory(@"\\?\" + deep);
+        (string Path, uint Fsctl)[] files =
+        [
+            (Path.Combine(dotted, "compressed.txt"), FsctlSetCompression),
+            (Path.Combine(_root, "compressed "), FsctlSetCompression),
+            (Path.Combine(deep, "compressed.txt"), FsctlSetCompression),
+            (Path.Combine(dotted, "sparse "), FsctlSetSparse),
+            (Path.Combine(deep, "sparse.bin"), FsctlSetSparse),
+        ];
+        foreach (var (path, fsctl) in files)
+        {
+            var created = TryCreateFile(@"\\?\" + path, fsctl, stream =>
+            {
+                if (fsctl == FsctlSetCompression)
+                {
+                    WriteText(stream, 1 << 20);
+                }
+                else
+                {
+                    stream.SetLength(16 << 20);
+                    stream.Position = 8 << 20;
+                    stream.Write(Enumerable.Repeat((byte)1, 65_536).ToArray());
+                }
+            });
+            if (!created)
+            {
+                return;
+            }
+        }
+
+        string[] wofFiles = [Path.Combine(dotted, "wof "), Path.Combine(deep, "wof.txt")];
+        var wofCreated = wofFiles.All(path => TryCreateWofFile(@"\\?\" + path));
+
+        var (result, probed) = await ScanAsync();
+
+        var options = new ScanOptions(@"C:\", ScanMode.Mft, CollectAllocatedSize: true);
+        foreach (var path in files.Select(file => file.Path).Concat(wofCreated ? wofFiles : []))
+        {
+            var entry = FindEntry(result.Root, path);
+            Assert.Equal(FileSizeUtilities.GetAllocatedSize(path, -1), entry.AllocatedSizeBytes);
+            Assert.True(entry.AllocatedSizeBytes < entry.LogicalSizeBytes / 2, $"{path}: allocated {entry.AllocatedSizeBytes:n0}.");
+            Assert.Equal((entry.LogicalSizeBytes, entry.AllocatedSizeBytes), NtfsRecordSizeResolver.ResolveFromPath(path, options));
+        }
+
+        // Only WOF files are opened: the folder listing holds the size of the others.
+        Assert.Equal(wofCreated ? wofFiles.Order(StringComparer.Ordinal) : [], probed.Order(StringComparer.Ordinal));
+    }
+
     [Theory]
     [InlineData(@"C:\Data\file.txt", @"C:\Data\file.txt")]
     [InlineData(@"C:\Data.\file.txt", @"\\?\C:\Data.\file.txt")]
@@ -211,6 +275,25 @@ public sealed class AllocatedSizeTests : IDisposable
         return (result, [.. fileSystem.Probed]);
     }
 
+    private static FileSystemEntry FindEntry(FileSystemEntry root, string path)
+    {
+        var stack = new Stack<FileSystemEntry>([root]);
+        while (stack.TryPop(out var entry))
+        {
+            if (entry.FullPath == path)
+            {
+                return entry;
+            }
+
+            foreach (var child in entry.Children)
+            {
+                stack.Push(child);
+            }
+        }
+
+        throw new Xunit.Sdk.XunitException($"The scan has no entry for {path}.");
+    }
+
     /// <summary>The scan reports what <c>GetCompressedFileSizeW</c> reports for the file.</summary>
     private static FileSystemEntry AssertMatchesProbe(ScanResult result, string path)
     {
@@ -223,7 +306,7 @@ public sealed class AllocatedSizeTests : IDisposable
     /// Creates a file, applies <paramref name="fsctl"/> while it is empty, then writes it. Data is flushed before
     /// the file is closed, so its directory record shows the final allocation. False if the volume refuses.
     /// </summary>
-    private static bool TryCreateFile(string path, uint fsctl, Action<FileStream> write)
+    internal static bool TryCreateFile(string path, uint fsctl, Action<FileStream> write)
     {
         using var stream = new FileStream(path, FileMode.Create, FileAccess.ReadWrite);
         byte[]? input = fsctl == FsctlSetCompression ? [1, 0] : null;
@@ -238,7 +321,7 @@ public sealed class AllocatedSizeTests : IDisposable
     }
 
     /// <summary>Writes 1 MB of text, then compresses it with WOF (XPRESS4K). False if the volume refuses.</summary>
-    private static bool TryCreateWofFile(string path)
+    internal static bool TryCreateWofFile(string path)
     {
         using (var stream = new FileStream(path, FileMode.Create, FileAccess.ReadWrite))
         {
@@ -256,7 +339,7 @@ public sealed class AllocatedSizeTests : IDisposable
         return DeviceIoControl(file.SafeFileHandle, FsctlSetExternalBacking, backing, backing.Length, IntPtr.Zero, 0, out _, IntPtr.Zero);
     }
 
-    private static void WriteText(FileStream stream, int length)
+    internal static void WriteText(FileStream stream, int length)
     {
         for (var written = 0; written < length; written += TextLine.Length)
         {

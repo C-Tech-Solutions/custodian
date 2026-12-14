@@ -128,9 +128,37 @@ public sealed class NtfsRecordSizeResolverTests : IDisposable
                 "NTFS record sizes parsed 1; fallbacks 7",
                 "NTFS record size fallbacks by reason: call failed 3 (Win32 error 5: 2, Win32 error 1: 1); " +
                 "different record returned 1; record reused by another file 1; record did not parse 1; " +
-                "no unnamed $DATA in base record 1"
+                "no unnamed $DATA in base record 1; reparse point not in base record 0"
             ],
             resolver.GetDiagnostics());
+    }
+
+    [Fact]
+    public void ResolveReadsByPathAFileWhoseReparsePointIsNotInItsBaseRecord()
+    {
+        // The unnamed stream of a WOF file is empty; its reparse point, in an extension record, is not read.
+        var record = new MftRecordBuilder(0x2a).Sequence(3)
+            .StandardInformation(FileAttributes.Archive | FileAttributes.SparseFile | FileAttributes.ReparsePoint)
+            .AttributeList((NtfsFileRecordParser.AttributeTypeReparsePoint, 0x2b, 0))
+            .FileName(5, "file.bin")
+            .NonResidentData(1_048_576, 1_048_576, onDiskSize: 0)
+            .Build(fixupsApplied: true);
+        var resolver = new NtfsRecordSizeResolver(
+            new ScanOptions(@"C:", ScanMode.Mft, CollectAllocatedSize: true),
+            (long segment, byte[] output, out int bytesReturned, out int error) =>
+            {
+                error = 0;
+                bytesReturned = WriteOutput(output, segment, record);
+                return true;
+            });
+
+        var size = resolver.Resolve(_fallbackFile, Record(0x0003_0000_0000_002a));
+
+        Assert.Equal((7L, 7L), size);
+        Assert.Equal(0, resolver.Parsed);
+        Assert.Equal(1, resolver.Fallbacks);
+        Assert.Equal(1, resolver.ReparsePointNotInBaseRecord);
+        Assert.EndsWith("; reparse point not in base record 1", resolver.GetDiagnostics()[1], StringComparison.Ordinal);
     }
 
     [Fact]

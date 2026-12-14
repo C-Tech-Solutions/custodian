@@ -44,6 +44,7 @@ internal sealed class NtfsRecordSizeResolver
     public long RecordReused { get; private set; }
     public long Malformed { get; private set; }
     public long DataNotInBaseRecord { get; private set; }
+    public long ReparsePointNotInBaseRecord { get; private set; }
     public long? DisabledAfterAttempts { get; private set; }
 
     public (long LogicalSize, long AllocatedSize) Resolve(string fullPath, NtfsFileRecord record)
@@ -72,7 +73,8 @@ internal sealed class NtfsRecordSizeResolver
             $"NTFS record sizes parsed {Parsed:n0}; fallbacks {Fallbacks:n0}",
             $"NTFS record size fallbacks by reason: call failed {CallFailures:n0}{callFailures}; " +
             $"different record returned {DifferentRecordReturned:n0}; record reused by another file {RecordReused:n0}; " +
-            $"record did not parse {Malformed:n0}; no unnamed $DATA in base record {DataNotInBaseRecord:n0}"
+            $"record did not parse {Malformed:n0}; no unnamed $DATA in base record {DataNotInBaseRecord:n0}; " +
+            $"reparse point not in base record {ReparsePointNotInBaseRecord:n0}"
         };
 
         if (DisabledAfterAttempts is { } attempts)
@@ -153,16 +155,23 @@ internal sealed class NtfsRecordSizeResolver
             case NtfsDataSizeReadResult.NotInBaseRecord:
                 DataNotInBaseRecord++;
                 return false;
+            case NtfsDataSizeReadResult.ReparsePointNotInBaseRecord:
+                // It may be a WOF file, whose size only a probe can give.
+                ReparsePointNotInBaseRecord++;
+                return false;
             default:
                 Malformed++;
                 return false;
         }
     }
 
-    /// <summary>Opens the file by path: the slow lookup used when no file record gives the size.</summary>
+    /// <summary>
+    /// Opens the file by path: the slow lookup used when no file record gives the size. The path takes the
+    /// <c>\\?\</c> form where a name ends in a dot or a space, which the plain form would drop.
+    /// </summary>
     internal static (long LogicalSize, long AllocatedSize) ResolveFromPath(string fullPath, ScanOptions options)
     {
-        var info = new FileInfo(fullPath);
+        var info = new FileInfo(FileSizeUtilities.ToProbePath(fullPath));
         var length = info.Length;
         var allocated = options.CollectAllocatedSize ? FileSizeUtilities.GetAllocatedSize(fullPath, length) : length;
         return (length, allocated);
