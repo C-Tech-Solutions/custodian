@@ -14,6 +14,7 @@ internal sealed class UiSettings
     public double WindowTop { get; set; } = double.NaN;
     public bool WindowMaximized { get; set; }
     public double LeftPanelWidth { get; set; } = 320;
+    public bool LeftPanelCollapsed { get; set; }
     public double RightPanelWidth { get; set; } = 350;
     public bool RightPanelCollapsed { get; set; }
     public string ChartMode { get; set; } = "Treemap";

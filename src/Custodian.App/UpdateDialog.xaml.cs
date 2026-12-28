@@ -62,7 +62,9 @@ public partial class UpdateDialog : Window
     {
         var dialog = new UpdateDialog
         {
-            Owner = owner
+            Owner = owner,
+            // A long message scrolls instead of pushing the buttons off a small screen.
+            MaxHeight = SystemParameters.WorkArea.Height
         };
 
         dialog.TitleText.Text = title;

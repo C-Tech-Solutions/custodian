@@ -5,7 +5,7 @@
         xmlns:services="clr-namespace:Custodian.App.Services"
         Title="Custodian Disk Analyzer"
         Icon="Assets/Custodian.ico"
-        Height="880" Width="1400" MinHeight="720" MinWidth="1120"
+        Height="880" Width="1400" MinHeight="420" MinWidth="760"
         Background="{DynamicResource Surface}"
         Foreground="{DynamicResource TextBrush}"
         FontFamily="{StaticResource UiFont}"
@@ -24,6 +24,10 @@
                 <ResourceDictionary Source="/Custodian.App;component/Themes/FolderMap.xaml"/>
             </ResourceDictionary.MergedDictionaries>
 
+            <services:WorkspaceLayoutState x:Key="LayoutState"/>
+            <services:ResultsColumns x:Key="ResultsColumns"/>
+            <services:RecycleBinColumns x:Key="RecycleBinColumns"/>
+
             <Style x:Key="SortableColumnHeaderText" TargetType="{x:Type TextBlock}" BasedOn="{StaticResource ColumnHeaderText}">
                 <Setter Property="Cursor" Value="Hand"/>
                 <Setter Property="ToolTip" Value="Sort rows by this column"/>
@@ -31,7 +35,7 @@
         </ResourceDictionary>
     </Window.Resources>
 
-    <Grid>
+    <Grid x:Name="LayoutRoot">
     <DockPanel LastChildFill="True">
 
         <!-- =============== TOP COMMAND BAR =============== -->
@@ -39,7 +43,7 @@
                 Background="{DynamicResource HeaderSurface}"
                 BorderBrush="{DynamicResource Border}"
                 BorderThickness="0,0,0,1"
-                Padding="14,10">
+                Padding="{Binding ToolbarPadding, Source={StaticResource LayoutState}}">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
@@ -65,13 +69,14 @@
                                FontFamily="{StaticResource UiFontDisplay}"
                                FontWeight="SemiBold" FontSize="15"
                                Foreground="{DynamicResource TextStrong}"
-                               VerticalAlignment="Center" Margin="10,0,0,0"/>
+                               VerticalAlignment="Center" Margin="10,0,0,0"
+                               Visibility="{Binding AppNameVisibility, Source={StaticResource LayoutState}}"/>
                 </StackPanel>
 
                 <Grid Grid.Column="1" VerticalAlignment="Center">
-                    <ComboBox x:Name="PathBox" IsEditable="True" Padding="34,7,10,7"
+                    <ComboBox x:Name="PathBox" IsEditable="True" Padding="34,0,28,0"
                               ToolTip="Folder or drive to scan (Ctrl+L)"/>
-                    <Viewbox Width="14" Height="14"
+                    <Viewbox Width="14" Height="14" HorizontalAlignment="Left"
                              VerticalAlignment="Center" Margin="11,0,0,0"
                              IsHitTestVisible="False">
                         <Path Data="{StaticResource IconFolderGeometry}"
@@ -86,7 +91,8 @@
                 <Button x:Name="StopButton" Grid.Column="4" Content="Stop" Click="Stop_Click"
                         IsEnabled="False" ToolTip="Stop scan (Esc)"/>
 
-                <ComboBox x:Name="ModeBox" Grid.Column="5" Width="118" Margin="6,0,3,0" SelectedIndex="0"
+                <ComboBox x:Name="ModeBox" Grid.Column="5" Margin="6,0,3,0" SelectedIndex="0"
+                          Width="{Binding ModeBoxWidth, Source={StaticResource LayoutState}}"
                           ToolTip="Scan engine">
                     <ComboBoxItem Content="Auto"/>
                     <ComboBoxItem Content="Recursive"/>
@@ -114,6 +120,21 @@
                                   Click="AutoRelaunchAdmin_Click"/>
                         <Separator/>
                         <MenuItem Header="Toggle Theme                Ctrl+T" Click="ToggleTheme_Click"/>
+                        <!-- Stands in for the Theme menu when the window is too narrow for it. -->
+                        <MenuItem x:Name="ViewThemeMenuItem" Header="Theme"
+                                  Visibility="{Binding ViewThemeMenuVisibility, Source={StaticResource LayoutState}}">
+                            <MenuItem Header="Dark" Tag="{x:Static services:AppTheme.Dark}"
+                                      IsCheckable="True" Click="ThemeMenu_Click"/>
+                            <MenuItem Header="Light" Tag="{x:Static services:AppTheme.Light}"
+                                      IsCheckable="True" Click="ThemeMenu_Click"/>
+                            <Separator/>
+                            <MenuItem Header="Ocean" Tag="{x:Static services:AppTheme.Ocean}"
+                                      IsCheckable="True" Click="ThemeMenu_Click"/>
+                            <MenuItem Header="Forest" Tag="{x:Static services:AppTheme.Forest}"
+                                      IsCheckable="True" Click="ThemeMenu_Click"/>
+                            <MenuItem Header="Ember" Tag="{x:Static services:AppTheme.Ember}"
+                                      IsCheckable="True" Click="ThemeMenu_Click"/>
+                        </MenuItem>
                         <MenuItem Header="Keyboard Shortcuts          Ctrl+/" Click="ShowShortcuts_Click"/>
                     </MenuItem>
                     <MenuItem Header="Help">
@@ -128,8 +149,9 @@
                     </MenuItem>
                 </Menu>
 
-                <Menu x:Name="ThemeSelectorMenu" Grid.Column="8" VerticalAlignment="Center" Margin="6,0,0,0">
-                    <MenuItem Header="Theme" Padding="10,5" ToolTip="Select app color scheme">
+                <Menu Grid.Column="8" VerticalAlignment="Center" Margin="6,0,0,0"
+                      Visibility="{Binding ThemeMenuVisibility, Source={StaticResource LayoutState}}">
+                    <MenuItem x:Name="ThemeMenuItem" Header="Theme" Padding="10,5" ToolTip="Select app color scheme">
                         <MenuItem x:Name="DarkThemeItem" Header="Dark"
                                   Tag="{x:Static services:AppTheme.Dark}"
                                   IsCheckable="True" Click="ThemeMenu_Click"/>
@@ -150,14 +172,16 @@
                 </Menu>
 
                 <Border Grid.Column="9" Style="{StaticResource StatusChip}"
-                        Margin="8,0,0,0" VerticalAlignment="Center">
+                        Margin="8,0,0,0" VerticalAlignment="Center" MinHeight="24"
+                        ToolTip="{Binding Text, ElementName=EngineBadge}">
                     <StackPanel Orientation="Horizontal">
                         <Ellipse x:Name="EngineBadgeDot" Width="6" Height="6"
                                  Fill="{DynamicResource SuccessBrush}" VerticalAlignment="Center"/>
                         <TextBlock x:Name="EngineBadge" Text="Ready"
                                    Foreground="{DynamicResource MutedStrong}"
                                    FontSize="11" FontWeight="SemiBold"
-                                   VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                   VerticalAlignment="Center" Margin="6,0,0,0"
+                                   Visibility="{Binding EngineTextVisibility, Source={StaticResource LayoutState}}"/>
                     </StackPanel>
                 </Border>
             </Grid>
@@ -169,7 +193,7 @@
                 Background="{DynamicResource SurfaceSubtle}"
                 BorderBrush="{DynamicResource WarningBrush}"
                 BorderThickness="0,0,0,1"
-                Padding="14,8"
+                Padding="{Binding BannerPadding, Source={StaticResource LayoutState}}"
                 Visibility="Collapsed">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -232,30 +256,31 @@
         </Border>
 
         <!-- =============== MAIN GRID =============== -->
-        <Grid Margin="12">
+        <!-- WorkspaceLayoutController sizes and collapses the side panels to suit the window. -->
+        <Grid Margin="{Binding WorkspaceMargin, Source={StaticResource LayoutState}}">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="LeftCol" Width="320" MinWidth="220"/>
                 <ColumnDefinition Width="8"/>
-                <ColumnDefinition Width="*" MinWidth="400"/>
+                <ColumnDefinition Width="*" MinWidth="240"/>
                 <ColumnDefinition Width="8"/>
-                <ColumnDefinition x:Name="RightCol" Width="350" MinWidth="0"/>
+                <ColumnDefinition x:Name="RightCol" Width="350" MinWidth="200"/>
             </Grid.ColumnDefinitions>
 
             <!-- LEFT PANEL -->
-            <Border Style="{StaticResource Panel}">
-                <Grid>
+            <Border x:Name="LeftPanel" Style="{StaticResource Panel}">
+                <Grid x:Name="LeftRows">
                     <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="260" MinHeight="160"/>
+                        <RowDefinition x:Name="LeftHeaderRow" Height="Auto"/>
+                        <RowDefinition x:Name="TargetsRow" Height="260" MinHeight="96"/>
                         <RowDefinition Height="8"/>
-                        <RowDefinition Height="*" MinHeight="120"/>
+                        <RowDefinition Height="*" MinHeight="80"/>
                     </Grid.RowDefinitions>
                     <Grid Margin="14,10,10,4">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Style="{StaticResource SectionHeader}" Text="TARGETS" Margin="0,2,0,0"/>
+                        <TextBlock Style="{StaticResource SectionHeader}" Text="TARGETS" VerticalAlignment="Center"/>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                             <CheckBox x:Name="ShowCloudTargetsBox"
                                       Content="Cloud"
@@ -267,7 +292,24 @@
                             <Button Style="{StaticResource ExplorerNavButton}"
                                     Content="Refresh"
                                     Click="RefreshTargets_Click"
+                                    Visibility="{Binding RefreshTextVisibility, Source={StaticResource LayoutState}}"
                                     ToolTip="Refresh drives, cloud providers, and connected phones"/>
+                            <Button Style="{StaticResource ExplorerNavIconButton}"
+                                    Click="RefreshTargets_Click"
+                                    Visibility="{Binding RefreshIconVisibility, Source={StaticResource LayoutState}}"
+                                    AutomationProperties.Name="Refresh"
+                                    ToolTip="Refresh drives, cloud providers, and connected phones">
+                                <Viewbox Width="14" Height="14" Stretch="Uniform">
+                                    <Path Data="{StaticResource IconRefreshGeometry}"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          Style="{StaticResource VectorIconPath}"/>
+                                </Viewbox>
+                            </Button>
+                            <Button Style="{StaticResource SidebarToggleButton}"
+                                    Content="&lt;&lt;"
+                                    Click="CollapseLeft_Click"
+                                    AutomationProperties.Name="Collapse targets panel"
+                                    ToolTip="Collapse panel"/>
                         </StackPanel>
                     </Grid>
                     <ListBox x:Name="DriveList" Grid.Row="1"
@@ -351,11 +393,13 @@
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
-                        <TextBlock Style="{StaticResource SectionHeader}" Text="FOLDER MAP" Margin="14,8,14,2"/>
+                        <TextBlock Style="{StaticResource SectionHeader}" Text="FOLDER MAP" Margin="14,8,14,2"
+                                   ToolTip="Every drive and folder scanned this session. Click a folder to jump there."/>
                         <TextBlock Grid.Row="1" Text="Every drive and folder scanned this session. Click a folder to jump there."
                                    Foreground="{DynamicResource MutedBrush}"
                                    FontSize="11" TextWrapping="Wrap"
-                                   Margin="14,0,14,6"/>
+                                   Margin="14,0,14,6"
+                                   Visibility="{Binding FolderMapHintVisibility, Source={StaticResource LayoutState}}"/>
                         <TreeView x:Name="FolderTree" Grid.Row="2"
                                   Style="{StaticResource FolderMapTree}"
                                   ItemsSource="{Binding FolderNodes}"
@@ -366,7 +410,20 @@
                 </Grid>
             </Border>
 
-            <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch"/>
+            <Border x:Name="LeftPanelTab"
+                    Background="{DynamicResource SurfaceRaised}"
+                    BorderBrush="{DynamicResource Border}" BorderThickness="1"
+                    CornerRadius="8" Width="36"
+                    HorizontalAlignment="Left"
+                    Visibility="Collapsed">
+                <Button Style="{StaticResource SidebarRevealButton}" Content=">>"
+                        Click="ExpandLeft_Click" HorizontalAlignment="Center"
+                        VerticalAlignment="Top" Margin="0,8,0,0"
+                        AutomationProperties.Name="Show targets panel"
+                        ToolTip="Show targets and folder map"/>
+            </Border>
+
+            <GridSplitter x:Name="LeftSplitter" Grid.Column="1" HorizontalAlignment="Stretch"/>
 
             <!-- CENTER PANEL -->
             <Border Grid.Column="2" Style="{StaticResource Panel}">
@@ -378,12 +435,12 @@
                                 Background="{DynamicResource SurfaceSubtle}"
                                 BorderBrush="{DynamicResource Border}"
                                 BorderThickness="0,0,0,1"
-                                Padding="14,8">
+                                Padding="{Binding FolderHeaderPadding, Source={StaticResource LayoutState}}">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="240"/>
+                                    <ColumnDefinition Width="3*"/>
+                                    <ColumnDefinition Width="2*" MinWidth="130" MaxWidth="240"/>
                                 </Grid.ColumnDefinitions>
 
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -468,7 +525,7 @@
                                 <Grid Grid.Column="2">
                                     <ComboBox x:Name="JumpBox" IsEditable="True"
                                               IsTextSearchEnabled="False" StaysOpenOnEdit="True"
-                                              Padding="30,7,10,7"
+                                              Padding="30,0,28,0"
                                               KeyUp="JumpBox_KeyUp"
                                               SelectionChanged="JumpBox_SelectionChanged"
                                               ToolTip="Jump to folder (Ctrl+K)">
@@ -496,7 +553,7 @@
                                             </DataTemplate>
                                         </ComboBox.ItemTemplate>
                                     </ComboBox>
-                                    <Viewbox Width="13" Height="13"
+                                    <Viewbox Width="13" Height="13" HorizontalAlignment="Left"
                                              VerticalAlignment="Center" Margin="10,0,0,0"
                                              IsHitTestVisible="False">
                                         <Path Data="{StaticResource IconSearchGeometry}"
@@ -512,11 +569,11 @@
                                 Background="{DynamicResource SurfaceRaised}"
                                 BorderBrush="{DynamicResource Border}"
                                 BorderThickness="0,0,0,1"
-                                Padding="14,7">
+                                Padding="{Binding ResultsToolbarPadding, Source={StaticResource LayoutState}}">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*" MinWidth="220"/>
+                                    <ColumnDefinition Width="*" MinWidth="120"/>
                                 </Grid.ColumnDefinitions>
 
                                 <Border Style="{StaticResource SegmentedGroup}"
@@ -540,7 +597,7 @@
                                              TextChanged="FilterBox_TextChanged"
                                              KeyDown="FilterBox_KeyDown"
                                              ToolTip="Filter rows by name or path (Ctrl+F)"/>
-                                    <Viewbox Width="13" Height="13"
+                                    <Viewbox Width="13" Height="13" HorizontalAlignment="Left"
                                              VerticalAlignment="Center" Margin="11,0,0,0"
                                              IsHitTestVisible="False">
                                         <Path Data="{StaticResource IconSearchGeometry}"
@@ -549,7 +606,8 @@
                                     </Viewbox>
                                     <TextBlock x:Name="FilterPlaceholder" Text="Filter rows by name or path..."
                                                Foreground="{DynamicResource DisabledTextBrush}"
-                                               VerticalAlignment="Center" Margin="36,0,0,0"
+                                               TextTrimming="CharacterEllipsis"
+                                               VerticalAlignment="Center" Margin="36,0,10,0"
                                                IsHitTestVisible="False"/>
                                     <Button x:Name="FilterClearButton" Style="{StaticResource IconButton}"
                                             Width="24" Visibility="Collapsed"
@@ -580,7 +638,7 @@
                                 Background="{DynamicResource SurfaceSubtle}"
                                 BorderBrush="{DynamicResource Border}"
                                 BorderThickness="0,0,0,1"
-                                Padding="14,6"
+                                Padding="{Binding SelectionBarPadding, Source={StaticResource LayoutState}}"
                                 Visibility="Collapsed">
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -643,39 +701,41 @@
                              came from BulkObservableCollection.ReplaceAll
                              emitting notifications for every realized row;
                              ReplaceAll now reconciles unchanged items and emits
-                             granular Replace/Add/Remove only as needed. Header
-                             and row column widths are fixed pixel values so
-                             they stay aligned. -->
+                             granular Replace/Add/Remove only as needed. The
+                             header and the rows take their column widths from
+                             ResultsColumns, and ListHeaderSync scrolls the
+                             header with the rows, so they stay aligned. -->
                         <DockPanel x:Name="ResultsHost">
-                            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal"
-                                        Background="{DynamicResource SurfaceSubtle}"
-                                        Height="32">
-                                <Border Width="36"/>
-                                <Border Width="300" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="Name" MouseLeftButtonUp="DetailsColumnHeader_Click">
+                            <Canvas DockPanel.Dock="Top" Height="32" ClipToBounds="True"
+                                    Background="{DynamicResource SurfaceSubtle}">
+                            <StackPanel x:Name="ResultsHeader" Orientation="Horizontal" Height="32">
+                                <Border Width="{x:Static services:ResultsColumns.IconWidth}"/>
+                                <Border Width="{Binding NameWidth, Source={StaticResource ResultsColumns}}" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="Name" MouseLeftButtonUp="DetailsColumnHeader_Click">
                                     <TextBlock x:Name="NameColumnHeader" Text="Name" Style="{StaticResource SortableColumnHeaderText}"/>
                                 </Border>
-                                <Border Width="64" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="Kind" MouseLeftButtonUp="DetailsColumnHeader_Click">
+                                <Border Width="{x:Static services:ResultsColumns.KindWidth}" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="Kind" MouseLeftButtonUp="DetailsColumnHeader_Click">
                                     <TextBlock x:Name="KindColumnHeader" Text="Type" Style="{StaticResource SortableColumnHeaderText}"/>
                                 </Border>
-                                <Border Width="92" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="LogicalSize" MouseLeftButtonUp="DetailsColumnHeader_Click">
+                                <Border Width="{x:Static services:ResultsColumns.SizeWidth}" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="LogicalSize" MouseLeftButtonUp="DetailsColumnHeader_Click">
                                     <TextBlock x:Name="LogicalSizeColumnHeader" Text="Size" Style="{StaticResource SortableColumnHeaderText}"/>
                                 </Border>
-                                <Border Width="130" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="Percent" MouseLeftButtonUp="DetailsColumnHeader_Click">
+                                <Border Width="{x:Static services:ResultsColumns.ShareWidth}" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="Percent" MouseLeftButtonUp="DetailsColumnHeader_Click">
                                     <TextBlock x:Name="PercentColumnHeader" Text="Share" Style="{StaticResource SortableColumnHeaderText}"/>
                                 </Border>
-                                <Border Width="92" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="AllocatedSize" MouseLeftButtonUp="DetailsColumnHeader_Click">
+                                <Border Width="{x:Static services:ResultsColumns.AllocatedWidth}" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="AllocatedSize" MouseLeftButtonUp="DetailsColumnHeader_Click">
                                     <TextBlock x:Name="AllocatedSizeColumnHeader" Text="Allocated" Style="{StaticResource SortableColumnHeaderText}"/>
                                 </Border>
-                                <Border Width="68" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="FileCount" MouseLeftButtonUp="DetailsColumnHeader_Click">
+                                <Border Width="{x:Static services:ResultsColumns.FilesWidth}" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="FileCount" MouseLeftButtonUp="DetailsColumnHeader_Click">
                                     <TextBlock x:Name="FileCountColumnHeader" Text="Files" Style="{StaticResource SortableColumnHeaderText}"/>
                                 </Border>
-                                <Border Width="72" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="DirectoryCount" MouseLeftButtonUp="DetailsColumnHeader_Click">
+                                <Border Width="{x:Static services:ResultsColumns.FoldersWidth}" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="DirectoryCount" MouseLeftButtonUp="DetailsColumnHeader_Click">
                                     <TextBlock x:Name="DirectoryCountColumnHeader" Text="Folders" Style="{StaticResource SortableColumnHeaderText}"/>
                                 </Border>
-                                <Border Width="320" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="FullPath" MouseLeftButtonUp="DetailsColumnHeader_Click">
+                                <Border Width="{Binding PathWidth, Source={StaticResource ResultsColumns}}" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="FullPath" MouseLeftButtonUp="DetailsColumnHeader_Click">
                                     <TextBlock x:Name="FullPathColumnHeader" Text="Path" Style="{StaticResource SortableColumnHeaderText}"/>
                                 </Border>
                             </StackPanel>
+                            </Canvas>
                             <ListView x:Name="DetailsGrid"
                                       ItemsSource="{Binding DetailRowsView}"
                                       SelectionMode="Extended"
@@ -707,17 +767,18 @@
                                 <ListView.ItemTemplate>
                                     <DataTemplate>
                                         <StackPanel Orientation="Horizontal" Height="30">
-                                            <TextBlock Width="36" Text="{Binding Icon}"
+                                            <TextBlock Width="{x:Static services:ResultsColumns.IconWidth}" Text="{Binding Icon}"
                                                        FontFamily="{StaticResource IconFont}" FontSize="14"
                                                        HorizontalAlignment="Center" VerticalAlignment="Center"
                                                        Foreground="{Binding CategoryColor, Converter={x:Static controls:ColorStringToBrushConverter.Instance}}"/>
-                                            <TextBlock Width="300" Margin="4,0" Text="{Binding Name}"
+                                            <TextBlock Width="{Binding NameWidth, Source={StaticResource ResultsColumns}}" Margin="4,0" Text="{Binding Name}"
+                                                       controls:TrimmedTextToolTip.IsEnabled="True"
                                                        TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                            <TextBlock Width="64" Margin="4,0" Text="{Binding Kind}"
+                                            <TextBlock Width="{x:Static services:ResultsColumns.KindWidth}" Margin="4,0" Text="{Binding Kind}"
                                                        VerticalAlignment="Center"/>
-                                            <TextBlock Width="92" Margin="4,0" Text="{Binding LogicalSize}"
+                                            <TextBlock Width="{x:Static services:ResultsColumns.SizeWidth}" Margin="4,0" Text="{Binding LogicalSize}"
                                                        VerticalAlignment="Center"/>
-                                            <Grid Width="130" Margin="4,0" VerticalAlignment="Center">
+                                            <Grid Width="{x:Static services:ResultsColumns.ShareWidth}" Margin="4,0" VerticalAlignment="Center">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="46"/>
@@ -739,13 +800,14 @@
                                                            HorizontalAlignment="Right" VerticalAlignment="Center"
                                                            Foreground="{DynamicResource MutedBrush}" FontSize="11.5"/>
                                             </Grid>
-                                            <TextBlock Width="92" Margin="4,0" Text="{Binding AllocatedSize}"
+                                            <TextBlock Width="{x:Static services:ResultsColumns.AllocatedWidth}" Margin="4,0" Text="{Binding AllocatedSize}"
                                                        VerticalAlignment="Center"/>
-                                            <TextBlock Width="68" Margin="4,0" Text="{Binding FileCount}"
+                                            <TextBlock Width="{x:Static services:ResultsColumns.FilesWidth}" Margin="4,0" Text="{Binding FileCount}"
                                                        VerticalAlignment="Center"/>
-                                            <TextBlock Width="72" Margin="4,0" Text="{Binding DirectoryCount}"
+                                            <TextBlock Width="{x:Static services:ResultsColumns.FoldersWidth}" Margin="4,0" Text="{Binding DirectoryCount}"
                                                        VerticalAlignment="Center"/>
-                                            <TextBlock Width="320" Margin="4,0" Text="{Binding FullPath}"
+                                            <TextBlock Width="{Binding PathWidth, Source={StaticResource ResultsColumns}}" Margin="4,0" Text="{Binding FullPath}"
+                                                       controls:TrimmedTextToolTip.IsEnabled="True"
                                                        TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </DataTemplate>
@@ -761,7 +823,7 @@
                                     Background="{DynamicResource SurfaceSubtle}"
                                     BorderBrush="{DynamicResource Border}"
                                     BorderThickness="0,0,0,1"
-                                    Padding="14,12">
+                                    Padding="{Binding RecycleBinHeaderPadding, Source={StaticResource LayoutState}}">
                                 <Grid>
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto"/>
@@ -804,7 +866,7 @@
                                     Background="{DynamicResource SurfaceRaised}"
                                     BorderBrush="{DynamicResource Border}"
                                     BorderThickness="0,0,0,1"
-                                    Padding="14,8">
+                                    Padding="{Binding FolderHeaderPadding, Source={StaticResource LayoutState}}">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
@@ -816,7 +878,7 @@
                                                  TextChanged="RecycleBinFilterBox_TextChanged"
                                                  KeyDown="RecycleBinFilterBox_KeyDown"
                                                  ToolTip="Filter Recycle Bin items"/>
-                                        <Viewbox Width="13" Height="13"
+                                        <Viewbox Width="13" Height="13" HorizontalAlignment="Left"
                                                  VerticalAlignment="Center"
                                                  Margin="11,0,0,0"
                                                  IsHitTestVisible="False">
@@ -827,8 +889,9 @@
                                         <TextBlock x:Name="RecycleBinFilterPlaceholder"
                                                    Text="Filter by name, original location, type, or recycle path..."
                                                    Foreground="{DynamicResource DisabledTextBrush}"
+                                                   TextTrimming="CharacterEllipsis"
                                                    VerticalAlignment="Center"
-                                                   Margin="36,0,0,0"
+                                                   Margin="36,0,10,0"
                                                    IsHitTestVisible="False"/>
                                         <Button x:Name="RecycleBinFilterClearButton"
                                                 Style="{StaticResource IconButton}"
@@ -857,30 +920,30 @@
                             <Grid Background="{DynamicResource SurfaceRaised}">
                                 <DockPanel x:Name="RecycleBinResultsHost"
                                            Background="{DynamicResource SurfaceRaised}">
-                                    <StackPanel DockPanel.Dock="Top"
-                                                Orientation="Horizontal"
-                                                Background="{DynamicResource SurfaceSubtle}"
-                                                Height="32">
-                                        <Border Width="36"/>
-                                        <Border Width="260" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="Name" MouseLeftButtonUp="RecycleBinColumnHeader_Click">
+                                    <Canvas DockPanel.Dock="Top" Height="32" ClipToBounds="True"
+                                            Background="{DynamicResource SurfaceSubtle}">
+                                    <StackPanel x:Name="RecycleBinHeader" Orientation="Horizontal" Height="32">
+                                        <Border Width="{x:Static services:RecycleBinColumns.IconWidth}"/>
+                                        <Border Width="{Binding NameWidth, Source={StaticResource RecycleBinColumns}}" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="Name" MouseLeftButtonUp="RecycleBinColumnHeader_Click">
                                             <TextBlock x:Name="RecycleBinNameHeader" Text="Name" Style="{StaticResource SortableColumnHeaderText}"/>
                                         </Border>
-                                        <Border Width="300" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="OriginalLocation" MouseLeftButtonUp="RecycleBinColumnHeader_Click">
+                                        <Border Width="{Binding LocationWidth, Source={StaticResource RecycleBinColumns}}" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="OriginalLocation" MouseLeftButtonUp="RecycleBinColumnHeader_Click">
                                             <TextBlock x:Name="RecycleBinOriginalLocationHeader" Text="Original Location" Style="{StaticResource SortableColumnHeaderText}"/>
                                         </Border>
-                                        <Border Width="150" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="DateDeleted" MouseLeftButtonUp="RecycleBinColumnHeader_Click">
+                                        <Border Width="{x:Static services:RecycleBinColumns.DateWidth}" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="DateDeleted" MouseLeftButtonUp="RecycleBinColumnHeader_Click">
                                             <TextBlock x:Name="RecycleBinDateDeletedHeader" Text="Date Deleted" Style="{StaticResource SortableColumnHeaderText}"/>
                                         </Border>
-                                        <Border Width="92" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="Size" MouseLeftButtonUp="RecycleBinColumnHeader_Click">
+                                        <Border Width="{x:Static services:RecycleBinColumns.SizeWidth}" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="Size" MouseLeftButtonUp="RecycleBinColumnHeader_Click">
                                             <TextBlock x:Name="RecycleBinSizeHeader" Text="Size" Style="{StaticResource SortableColumnHeaderText}"/>
                                         </Border>
-                                        <Border Width="160" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="ItemType" MouseLeftButtonUp="RecycleBinColumnHeader_Click">
+                                        <Border Width="{x:Static services:RecycleBinColumns.TypeWidth}" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="ItemType" MouseLeftButtonUp="RecycleBinColumnHeader_Click">
                                             <TextBlock x:Name="RecycleBinTypeHeader" Text="Type" Style="{StaticResource SortableColumnHeaderText}"/>
                                         </Border>
-                                        <Border Width="340" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="RecyclePath" MouseLeftButtonUp="RecycleBinColumnHeader_Click">
+                                        <Border Width="{Binding PathWidth, Source={StaticResource RecycleBinColumns}}" Margin="4,0" Background="Transparent" Cursor="Hand" Tag="RecyclePath" MouseLeftButtonUp="RecycleBinColumnHeader_Click">
                                             <TextBlock x:Name="RecycleBinPathHeader" Text="Recycle Path" Style="{StaticResource SortableColumnHeaderText}"/>
                                         </Border>
                                     </StackPanel>
+                                    </Canvas>
 
                                     <ListView x:Name="RecycleBinGrid"
                                               Background="{DynamicResource SurfaceRaised}"
@@ -908,24 +971,28 @@
                                         <ListView.ItemTemplate>
                                             <DataTemplate>
                                                 <StackPanel Orientation="Horizontal" Height="30">
-                                                    <TextBlock Width="36"
+                                                    <TextBlock Width="{x:Static services:RecycleBinColumns.IconWidth}"
                                                                Text="{Binding Icon}"
                                                                FontFamily="{StaticResource IconFont}"
                                                                FontSize="14"
                                                                HorizontalAlignment="Center"
                                                                VerticalAlignment="Center"
                                                                Foreground="{Binding CategoryColor, Converter={x:Static controls:ColorStringToBrushConverter.Instance}}"/>
-                                                    <TextBlock Width="260" Margin="4,0" Text="{Binding Name}"
+                                                    <TextBlock Width="{Binding NameWidth, Source={StaticResource RecycleBinColumns}}" Margin="4,0" Text="{Binding Name}"
+                                                               controls:TrimmedTextToolTip.IsEnabled="True"
                                                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                                    <TextBlock Width="300" Margin="4,0" Text="{Binding OriginalLocation}"
+                                                    <TextBlock Width="{Binding LocationWidth, Source={StaticResource RecycleBinColumns}}" Margin="4,0" Text="{Binding OriginalLocation}"
+                                                               controls:TrimmedTextToolTip.IsEnabled="True"
                                                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                                    <TextBlock Width="150" Margin="4,0" Text="{Binding DateDeleted}"
+                                                    <TextBlock Width="{x:Static services:RecycleBinColumns.DateWidth}" Margin="4,0" Text="{Binding DateDeleted}"
                                                                VerticalAlignment="Center"/>
-                                                    <TextBlock Width="92" Margin="4,0" Text="{Binding Size}"
+                                                    <TextBlock Width="{x:Static services:RecycleBinColumns.SizeWidth}" Margin="4,0" Text="{Binding Size}"
                                                                VerticalAlignment="Center"/>
-                                                    <TextBlock Width="160" Margin="4,0" Text="{Binding ItemType}"
+                                                    <TextBlock Width="{x:Static services:RecycleBinColumns.TypeWidth}" Margin="4,0" Text="{Binding ItemType}"
+                                                               controls:TrimmedTextToolTip.IsEnabled="True"
                                                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                                    <TextBlock Width="340" Margin="4,0" Text="{Binding RecyclePath}"
+                                                    <TextBlock Width="{Binding PathWidth, Source={StaticResource RecycleBinColumns}}" Margin="4,0" Text="{Binding RecyclePath}"
+                                                               controls:TrimmedTextToolTip.IsEnabled="True"
                                                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                                                 </StackPanel>
                                             </DataTemplate>
@@ -969,7 +1036,10 @@
 
                     <!-- Empty state -->
                     <Grid x:Name="EmptyStateHost" Background="{DynamicResource SurfaceRaised}">
-                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="540">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                      Focusable="False">
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="540"
+                                    Margin="0,12">
                             <Border Width="64" Height="64" CornerRadius="14"
                                     Background="{DynamicResource AccentSubtle}"
                                     HorizontalAlignment="Center">
@@ -1022,7 +1092,7 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                            <WrapPanel HorizontalAlignment="Center">
                                 <Button x:Name="EmptyStateStartButton"
                                         Click="Start_Click"
                                         Style="{StaticResource AccentButton}"
@@ -1056,8 +1126,9 @@
                                         <TextBlock Text="Keyboard shortcuts"/>
                                     </StackPanel>
                                 </Button>
-                            </StackPanel>
+                            </WrapPanel>
                         </StackPanel>
+                        </ScrollViewer>
                     </Grid>
 
                     <!-- Loading skeleton -->
@@ -1085,9 +1156,14 @@
                           Visibility="Collapsed" MouseDown="ShortcutOverlay_MouseDown">
                         <Border Style="{StaticResource Panel}" MaxWidth="520"
                                 HorizontalAlignment="Center" VerticalAlignment="Center"
-                                Padding="20" CornerRadius="10">
-                            <StackPanel>
-                                <TextBlock Text="Keyboard shortcuts" Style="{StaticResource DisplayHeader}" Margin="0,0,0,12"/>
+                                Margin="8" Padding="20" CornerRadius="10">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Top" Text="Keyboard shortcuts"
+                                           Style="{StaticResource DisplayHeader}" Margin="0,0,0,12"/>
+                                <Button DockPanel.Dock="Bottom" HorizontalAlignment="Right" Margin="0,16,0,0"
+                                        Style="{StaticResource AccentButton}"
+                                        Content="Got it" Click="ShortcutClose_Click"/>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
                                 <Grid>
                                     <Grid.RowDefinitions>
                                         <RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/>
@@ -1123,10 +1199,8 @@
                                     <TextBlock Grid.Row="11" Text="Enter" FontFamily="Consolas"/>
                                     <TextBlock Grid.Row="11" Grid.Column="1" Text="Open / drill into selected row" Foreground="{DynamicResource MutedStrong}"/>
                                 </Grid>
-                                <Button HorizontalAlignment="Right" Margin="0,16,0,0"
-                                        Style="{StaticResource AccentButton}"
-                                        Content="Got it" Click="ShortcutClose_Click"/>
-                            </StackPanel>
+                                </ScrollViewer>
+                            </DockPanel>
                         </Border>
                     </Grid>
 
@@ -1136,7 +1210,7 @@
                 </Grid>
             </Border>
 
-            <GridSplitter Grid.Column="3" HorizontalAlignment="Stretch"/>
+            <GridSplitter x:Name="RightSplitter" Grid.Column="3" HorizontalAlignment="Stretch"/>
 
             <!-- RIGHT PANEL -->
             <Border x:Name="RightPanel" Grid.Column="4" Style="{StaticResource Panel}">

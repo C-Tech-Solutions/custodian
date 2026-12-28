@@ -4,6 +4,18 @@ All notable changes to Custodian are tracked here.
 
 ## Unreleased
 
+### Changed
+
+- The desktop app now fits small and scaled screens, such as a 1024x768 server console or a laptop at 125% scaling. The window can shrink to 760x420; before, it stopped at 1120x720 and ran off the edges of smaller screens. As the window narrows, the side panels get narrower and then collapse, so the name, type, size and share columns stay in view. You can still open a collapsed panel, and the panel sizes you chose come back in a larger window.
+- The Targets panel can be collapsed, like the Summary panel.
+- On wide screens, the Path column fills the rest of the results list. Names and paths that are cut off show in full when you point at them.
+- When Custodian starts, it fits its saved window size and position to the connected screens, so it no longer opens partly or fully off screen.
+
+### Fixed
+
+- Column headings in the results and Recycle Bin lists now move with their columns when you scroll sideways.
+- The icons in the path, jump and filter boxes no longer sit on top of the text.
+
 ## 1.5.8 - 2026-11-15
 
 ### Changed

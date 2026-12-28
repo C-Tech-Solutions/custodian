@@ -335,7 +335,7 @@
                                  Visibility="Hidden"
                                  Background="Transparent" BorderThickness="0"
                                  Foreground="{TemplateBinding Foreground}"
-                                 Padding="10,0,28,0"
+                                 Padding="{TemplateBinding Padding}"
                                  VerticalAlignment="Center"
                                  IsReadOnly="{TemplateBinding IsReadOnly}"
                                  Focusable="True"/>
@@ -964,6 +964,10 @@
                 Padding="1"
                 SnapsToDevicePixels="True">
             <ScrollViewer Focusable="False" Padding="{TemplateBinding Padding}">
+                <ScrollViewer.Resources>
+                    <!-- The square where the two scroll bars meet. The stock template paints it light gray. -->
+                    <SolidColorBrush x:Key="{x:Static SystemColors.ControlBrushKey}" Color="Transparent"/>
+                </ScrollViewer.Resources>
                 <ItemsPresenter SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
             </ScrollViewer>
         </Border>
@@ -1040,6 +1044,10 @@
                                       VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
                                       Padding="{TemplateBinding Padding}"
                                       SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}">
+                            <ScrollViewer.Resources>
+                                <!-- The square where the two scroll bars meet. The stock template paints it light gray. -->
+                                <SolidColorBrush x:Key="{x:Static SystemColors.ControlBrushKey}" Color="Transparent"/>
+                            </ScrollViewer.Resources>
                             <ItemsPresenter/>
                         </ScrollViewer>
                     </Border>
