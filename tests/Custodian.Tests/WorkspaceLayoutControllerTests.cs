@@ -2,6 +2,9 @@ using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
 using Custodian.App.Controls;
 using Custodian.App.Services;
 
@@ -47,6 +50,32 @@ public sealed class WorkspaceLayoutControllerTests
 
             Assert.Equal(400, workspace.Controller.Preferred.LeftWidth);
             Assert.Equal(1, workspace.PreferenceChanges);
+        });
+    }
+
+    [Fact]
+    public void CancellingASplitterDragKeepsTheSavedWidth()
+    {
+        RunInSta(() =>
+        {
+            var workspace = new Workspace();
+            workspace.Controller.Restore(Saved);
+            workspace.Resize(1200, 800);
+            var narrowed = workspace.Parts.RightColumn.Width.Value;
+            Assert.True(narrowed < Saved.RightWidth);
+            var splitter = workspace.Parts.RightSplitter;
+
+            splitter.RaiseEvent(new DragStartedEventArgs(0, 0));
+            splitter.RaiseEvent(new DragDeltaEventArgs(-40, 0));
+            Assert.Equal(narrowed + 40, workspace.Controller.Preferred.RightWidth);
+
+            splitter.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, new OffScreenSource(), 0, Key.Escape)
+            {
+                RoutedEvent = Keyboard.KeyDownEvent
+            });
+
+            Assert.Equal(narrowed, workspace.Parts.RightColumn.Width.Value);
+            Assert.Equal(Saved, workspace.Controller.Preferred);
         });
     }
 
@@ -120,8 +149,12 @@ public sealed class WorkspaceLayoutControllerTests
             var left = new ColumnDefinition { Width = new GridLength(320) };
             var right = new ColumnDefinition { Width = new GridLength(350) };
             columns.ColumnDefinitions.Add(left);
+            columns.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             columns.ColumnDefinitions.Add(new ColumnDefinition());
+            columns.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             columns.ColumnDefinitions.Add(right);
+            var leftSplitter = AddSplitter(columns, 1);
+            var rightSplitter = AddSplitter(columns, 3);
 
             var rows = new Grid();
             var header = new RowDefinition { Height = GridLength.Auto };
@@ -138,11 +171,11 @@ public sealed class WorkspaceLayoutControllerTests
                 LeftColumn = left,
                 LeftPanel = new Border(),
                 LeftTab = new Border(),
-                LeftSplitter = new GridSplitter(),
+                LeftSplitter = leftSplitter,
                 RightColumn = right,
                 RightPanel = new Border(),
                 RightTab = new Border(),
-                RightSplitter = new GridSplitter(),
+                RightSplitter = rightSplitter,
                 LeftRows = rows,
                 LeftHeaderRow = header,
                 TargetsRow = targets
@@ -163,6 +196,28 @@ public sealed class WorkspaceLayoutControllerTests
             _root.Arrange(new Rect(size));
             _root.UpdateLayout();
         }
+
+        private static GridSplitter AddSplitter(Grid columns, int column)
+        {
+            var splitter = new GridSplitter
+            {
+                Width = WorkspaceLayoutPolicy.SplitterSize,
+                HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+            Grid.SetColumn(splitter, column);
+            columns.Children.Add(splitter);
+            return splitter;
+        }
+    }
+
+    // A key event needs a source, and this one avoids opening a window.
+    private sealed class OffScreenSource : PresentationSource
+    {
+        public override Visual? RootVisual { get; set; }
+
+        public override bool IsDisposed => false;
+
+        protected override CompositionTarget? GetCompositionTargetCore() => null;
     }
 
     private static void RunInSta(Action action)

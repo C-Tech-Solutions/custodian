@@ -1,6 +1,8 @@
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
+using Custodian.App.Services;
+
 namespace Custodian.App;
 
 public partial class UpdateDialog : Window
@@ -64,7 +66,7 @@ public partial class UpdateDialog : Window
         {
             Owner = owner,
             // A long message scrolls instead of pushing the buttons off a small screen.
-            MaxHeight = SystemParameters.WorkArea.Height
+            MaxHeight = WindowPlacementService.GetWorkArea(owner).Height
         };
 
         dialog.TitleText.Text = title;

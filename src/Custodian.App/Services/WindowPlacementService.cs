@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Interop;
 using Custodian.Platform.Windows.Services;
 using Point = System.Windows.Point;
 using Size = System.Windows.Size;
@@ -6,11 +7,12 @@ using WinForms = System.Windows.Forms;
 
 namespace Custodian.App.Services;
 
-/// <summary>Restores the main window's saved bounds, fitted to the screens that are connected now.</summary>
+/// <summary>Fits windows to the screens that are connected now.</summary>
 internal static class WindowPlacementService
 {
     private const double SmallestSavedSize = 400;
 
+    /// <summary>Restores the main window's saved bounds, adjusted to fit.</summary>
     public static void Restore(Window window, UiSettings settings)
     {
         var size = new Size(
@@ -32,19 +34,26 @@ internal static class WindowPlacementService
         }
     }
 
+    /// <summary>The area without the taskbar on the screen that shows most of <paramref name="window"/>.</summary>
+    public static Rect GetWorkArea(Window window)
+        => ToWorkArea(WinForms.Screen.FromHandle(new WindowInteropHelper(window).Handle));
+
     private static List<Rect> GetWorkAreas()
+        => WinForms.Screen.AllScreens
+            .OrderByDescending(screen => screen.Primary)
+            .Select(ToWorkArea)
+            .ToList();
+
+    private static Rect ToWorkArea(WinForms.Screen screen)
     {
         // Screen reports pixels and WPF uses device-independent units. The app is
         // system-DPI aware, so one scale applies to every screen.
         var primary = WinForms.Screen.PrimaryScreen;
         var scale = primary is null ? 1 : primary.Bounds.Width / SystemParameters.PrimaryScreenWidth;
-        return WinForms.Screen.AllScreens
-            .OrderByDescending(screen => screen.Primary)
-            .Select(screen => new Rect(
-                screen.WorkingArea.Left / scale,
-                screen.WorkingArea.Top / scale,
-                screen.WorkingArea.Width / scale,
-                screen.WorkingArea.Height / scale))
-            .ToList();
+        return new Rect(
+            screen.WorkingArea.Left / scale,
+            screen.WorkingArea.Top / scale,
+            screen.WorkingArea.Width / scale,
+            screen.WorkingArea.Height / scale);
     }
 }
