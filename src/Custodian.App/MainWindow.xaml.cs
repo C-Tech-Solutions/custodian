@@ -48,8 +48,6 @@ public partial class MainWindow : Window
     private const int DwmwaUseImmersiveDarkMode = 20;
     private const int DwmwaCaptionColor = 35;
     private const int DwmwaTextColor = 36;
-    private const double DefaultRightPanelWidth = 350;
-    private const double CollapsedRightPanelWidth = 36;
     private const int MaxSessionScanCacheEntries = 8;
     private const string DefaultEmptyStateTitle = "Scan a folder to get started";
     private const string DefaultEmptyStateDetail = "Pick a drive or folder, then press Scan. You can also drag a folder onto this window.";
@@ -64,6 +62,7 @@ public partial class MainWindow : Window
     private readonly ScanStore _store = new();
     private readonly AppUpdateService _updates = new();
     private readonly UpdateInteractionShieldController _updateInteractionShield;
+    private readonly WorkspaceLayoutController _workspaceLayout;
     private readonly MouseHistoryNavigationService _mouseHistoryNavigation;
     private readonly TargetRefreshCoordinator _targetRefreshCoordinator;
     private readonly DeviceChangeTargetRefreshService _deviceChangeTargetRefresh;
@@ -146,6 +145,26 @@ public partial class MainWindow : Window
             UpdateInteractionShield,
             UpdateInteractionTitleText,
             UpdateInteractionDetailText);
+        _workspaceLayout = new WorkspaceLayoutController(
+            new WorkspaceLayoutParts
+            {
+                Root = LayoutRoot,
+                LeftColumn = LeftCol,
+                LeftPanel = LeftPanel,
+                LeftTab = LeftPanelTab,
+                LeftSplitter = LeftSplitter,
+                RightColumn = RightCol,
+                RightPanel = RightPanel,
+                RightTab = RightPanelTab,
+                RightSplitter = RightSplitter,
+                LeftRows = LeftRows,
+                LeftHeaderRow = LeftHeaderRow,
+                TargetsRow = TargetsRow
+            },
+            (WorkspaceLayoutState)FindResource("LayoutState"),
+            ScheduleSettingsSave);
+        ListHeaderSync.Attach(DetailsGrid, ResultsHeader, (ListColumns)FindResource("ResultsColumns"));
+        ListHeaderSync.Attach(RecycleBinGrid, RecycleBinHeader, (ListColumns)FindResource("RecycleBinColumns"));
         DataContext = this;
         _launchPath = launchPath;
         _mouseHistoryNavigation = new MouseHistoryNavigationService(
@@ -412,27 +431,16 @@ public partial class MainWindow : Window
         // since this runs in the ctor before any visuals matter, calling Apply here is fine.
         ThemeManager.Apply(ThemeManager.ParseOrDefault(_settings.Theme));
 
-        if (_settings.WindowWidth > 400) Width = _settings.WindowWidth;
-        if (_settings.WindowHeight > 400) Height = _settings.WindowHeight;
-        if (!double.IsNaN(_settings.WindowLeft)) Left = _settings.WindowLeft;
-        if (!double.IsNaN(_settings.WindowTop)) Top = _settings.WindowTop;
-        if (_settings.WindowMaximized) WindowState = WindowState.Maximized;
+        WindowPlacementService.Restore(this, _settings);
     }
 
     private void ApplySettingsLate()
     {
-        if (_settings.LeftPanelWidth > 0)
-        {
-            LeftCol.Width = new GridLength(_settings.LeftPanelWidth);
-        }
-        _savedRightWidth = _settings.RightPanelWidth > CollapsedRightPanelWidth
-            ? _settings.RightPanelWidth
-            : DefaultRightPanelWidth;
-        RightCol.Width = new GridLength(_savedRightWidth);
-        if (_settings.RightPanelCollapsed)
-        {
-            CollapseRight();
-        }
+        _workspaceLayout.Restore(new SidePanelLayout(
+            _settings.LeftPanelWidth,
+            _settings.LeftPanelCollapsed,
+            _settings.RightPanelWidth,
+            _settings.RightPanelCollapsed));
 
         AutoRelaunchAdminMenuItem.IsChecked = IsRunAsAdministratorOnLaunchEnabled();
         AutoUpdateOnStartupMenuItem.IsChecked = _settings.AutoUpdateOnStartup;
@@ -486,15 +494,11 @@ public partial class MainWindow : Window
             _settings.WindowLeft = Left;
             _settings.WindowTop = Top;
         }
-        _settings.LeftPanelWidth = LeftCol.Width.IsAbsolute ? LeftCol.Width.Value : 320;
-        if (RightPanel.Visibility == Visibility.Visible
-            && RightCol.Width.IsAbsolute
-            && RightCol.Width.Value > 0)
-        {
-            _savedRightWidth = RightCol.Width.Value;
-        }
-        _settings.RightPanelWidth = _savedRightWidth;
-        _settings.RightPanelCollapsed = RightPanel.Visibility != Visibility.Visible;
+        var panels = _workspaceLayout.Preferred;
+        _settings.LeftPanelWidth = panels.LeftWidth;
+        _settings.LeftPanelCollapsed = panels.LeftCollapsed;
+        _settings.RightPanelWidth = panels.RightWidth;
+        _settings.RightPanelCollapsed = panels.RightCollapsed;
         _settings.ChartMode = _chartDisplayMode.ToString();
         _settings.LastPath = PathBox.Text ?? string.Empty;
         _settings.AutoRelaunchAsAdministrator = AutoRelaunchAdminMenuItem.IsChecked;
@@ -1939,13 +1943,9 @@ public partial class MainWindow : Window
 
     private void RefreshThemeMenuChecks()
     {
-        if (ThemeSelectorMenu.Items.Count == 0
-            || ThemeSelectorMenu.Items[0] is not System.Windows.Controls.MenuItem themeMenuItem)
-        {
-            return;
-        }
-
-        foreach (var item in themeMenuItem.Items.OfType<System.Windows.Controls.MenuItem>())
+        var items = ThemeMenuItem.Items.OfType<System.Windows.Controls.MenuItem>()
+            .Concat(ViewThemeMenuItem.Items.OfType<System.Windows.Controls.MenuItem>());
+        foreach (var item in items)
         {
             if (item.Tag is AppTheme theme)
             {
@@ -1963,32 +1963,10 @@ public partial class MainWindow : Window
     }
     private void ShowShortcuts() => ShortcutOverlay.Visibility = Visibility.Visible;
 
-    private double _savedRightWidth = DefaultRightPanelWidth;
-    private void CollapseRight_Click(object sender, RoutedEventArgs e) => CollapseRight();
-    private void ExpandRight_Click(object sender, RoutedEventArgs e) => ExpandRight();
-    private void CollapseRight()
-    {
-        if (RightPanel.Visibility == Visibility.Visible
-            && RightCol.Width.IsAbsolute
-            && RightCol.Width.Value > 0)
-        {
-            _savedRightWidth = RightCol.Width.Value;
-        }
-        RightPanel.Visibility = Visibility.Collapsed;
-        RightPanelTab.Visibility = Visibility.Visible;
-        RightCol.Width = new GridLength(CollapsedRightPanelWidth);
-        ScheduleSettingsSave();
-    }
-    private void ExpandRight()
-    {
-        RightPanel.Visibility = Visibility.Visible;
-        RightPanelTab.Visibility = Visibility.Collapsed;
-        var restoredWidth = _savedRightWidth > CollapsedRightPanelWidth
-            ? _savedRightWidth
-            : DefaultRightPanelWidth;
-        RightCol.Width = new GridLength(restoredWidth);
-        ScheduleSettingsSave();
-    }
+    private void CollapseLeft_Click(object sender, RoutedEventArgs e) => _workspaceLayout.Collapse(SidePanel.Left);
+    private void ExpandLeft_Click(object sender, RoutedEventArgs e) => _workspaceLayout.Expand(SidePanel.Left);
+    private void CollapseRight_Click(object sender, RoutedEventArgs e) => _workspaceLayout.Collapse(SidePanel.Right);
+    private void ExpandRight_Click(object sender, RoutedEventArgs e) => _workspaceLayout.Expand(SidePanel.Right);
 
     // ============================================================
     //  Drag and drop
